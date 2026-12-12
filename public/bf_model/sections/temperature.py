@@ -1,38 +1,52 @@
-"""Axial gas/solid temperature distribution (1-D counter-current heat exchanger).
+"""Axial gas/solid temperature and pressure distribution — Muchi (1967) model.
 
-    gas (upwards):    W_g dTg/dz = -h_v A(z) (Tg - Ts) - q_wall(z)
-    solids (down):    W_s,eff(Ts) dTs/dz = -h_v A(z) (Tg - Ts)
+The profiles come from the one-dimensional kinetic model of the furnace above
+the tuyeres (core/muchi.py, solved in the mass-balance step):
 
-W_s,eff is an *apparent* heat-capacity flow: the sensible heat capacity of the
-burden plus the reaction / phase-change heats taken from the mass & energy
-balances (moisture evaporation, calcination, direct reduction + solution loss,
-melting), each released over a temperature window. This reproduces the
-thermal reserve zone without empirical temperature profiles.
+    gas    (Eq. 66):  heat exchange with the burden (Ranz, Eq. 81), sensible heat
+                      of the gas released by the reactions, wall loss (Eq. 83)
+    solids (Eq. 67):  heat exchange, heats of reaction R1-R6 and moisture
+                      evaporation, mass loss of the burden
+    gas pressure (Eq. 74, Ergun) with an extra resistance in the cohesive zone.
 
-Boundary conditions: Tg = RAFT at the tuyeres, Ts = charge temperature at the
-stockline; solved by shooting on Ts at the tuyeres. Radial (2-D) field is
-obtained by shifting isotherms according to the gas-distribution index.
+Boundary conditions: gas at the tuyeres = raceway gas at the cross-section
+mean temperature of Eq. 92; burden at the stockline from Eq. 89.
+
+The 2-D field is the 1-D Muchi profile with isotherms shifted radially by the
+gas-distribution index (an assumed shape; Muchi's model is one-dimensional).
 """
 
-import math
-
 from ..core.schema import Field, Group, Section, kpi, table, chart
-from ..core.thermo import cp_mix, cp_solid_burden
 
 INPUTS = [
-    Group("thermal_model", "Thermal Model Parameters", [
+    Group("thermal_model", "Thermal Conditions (Muchi model)", [
         Field("t_charge", "Burden charging temperature", "°C", 25.0, 0, 100, 1),
-        Field("h_v", "Heat transfer coeff. – granular shaft", "kW/m³·K", 2.0, 0.3, 10, 0.1,
-              "Volumetric gas-solid coefficient in the lumpy zone"),
-        Field("h_v_low", "Heat transfer coeff. – dripping zone", "kW/m³·K", 0.25, 0.05, 5, 0.05,
-              "Below the softening isotherm (coke bed, dripping liquids)"),
-        Field("t_dr", "Solution-loss / direct reduction onset", "°C", 1050.0, 900, 1200, 10,
-              "Centre of the temperature window where C + CO₂ → 2CO becomes active"),
         Field("t_soft", "Softening temperature (cohesive zone top)", "°C", 1200.0, 1000, 1350, 10),
-        Field("t_melt", "Melting temperature (cohesive zone bottom)", "°C", 1380.0, 1250, 1550, 10),
-        Field("center_index", "Central gas-flow index", "m", 3.0, -3, 8, 0.1,
-              "Vertical rise of isotherms at the axis vs. the wall (positive = centre-working, inverted-V)"),
-    ], "Parameters of the 1-D/2-D thermal model.", True),
+        Field("t_melt", "Melting temperature (cohesive zone bottom)", "°C", 1380.0, 1250, 1550, 10,
+              "Ore melting: above melt + 20 °C indirect reduction (R1) is replaced by direct reduction "
+              "of molten wüstite (R3), as in Muchi's model (1400 °C)"),
+        Field("eta_mix", "Tuyere-level gas mixing factor η", "–", 0.25, 0, 0.8, 0.01,
+              "Muchi Eq. 92: mean gas T at tuyere level = (1−η)·RAFT + η·T(coke)"),
+        Field("gamma_lambda", "Stockline burden heating factor γλ", "–", 1.0, 0, 1, 0.01,
+              "Muchi Eq. 89: t₀ = T₀ − γλ (T₀ − t_charge). 1 = burden enters the bed at the charging "
+              "temperature (bell-less top); 0.45 = preheating on a large bell, BF (A)"),
+        Field("u_wall", "Wall heat-transfer coefficient (shaft)", "W/m²·K", 12.0, 0, 60, 0.5,
+              "Overall gas → cooling-water coefficient, Muchi Eq. 83"),
+        Field("p_top", "Top gas pressure", "bar g", 2.0, 0, 4, 0.05),
+        Field("cz_mult", "Cohesive-zone flow resistance factor", "×", 3.0, 1, 15, 0.1,
+              "Multiplies the Ergun pressure gradient between the softening and melting isotherms"),
+        Field("center_index", "Central gas-flow index (2-D picture only)", "m", 3.0, -3, 8, 0.1,
+              "Vertical rise of isotherms at the axis vs. the wall used to draw the 2-D field"),
+    ], "Boundary conditions and thermal parameters of the Muchi shaft model.", True),
+    Group("bed", "Packed Bed & Particles", [
+        Field("eps_bed", "Bed voidage ε", "–", 0.40, 0.25, 0.6, 0.005, "Muchi BF (A): 0.384"),
+        Field("d_sinter", "Sinter mean size", "mm", 20.0, 5, 50, 0.5),
+        Field("d_pellet", "Pellet mean size", "mm", 12.0, 5, 25, 0.5),
+        Field("d_lump", "Lump ore mean size", "mm", 18.0, 5, 40, 0.5),
+        Field("d_coke", "Coke mean size", "mm", 50.0, 20, 90, 1),
+        Field("d_limestone", "Limestone mean size", "mm", 30.0, 5, 60, 1),
+        Field("rho_coke", "Coke apparent density", "kg/m³", 1000.0, 800, 1200, 10),
+    ], "Particle numbers per m³ of bed follow from the burden volumes: N = 6(1−ε)·(V_i/V)/(π d_i³).", True),
 ]
 
 # same colour map as the furnace drawing (assets/js/furnace.js), 0-2100 degC
@@ -41,130 +55,28 @@ FURNACE_COLORSCALE = [[t / 2100, c] for t, c in [
     (750, "rgb(183,55,89)"), (950, "rgb(221,81,56)"), (1150, "rgb(243,120,25)"), (1350, "rgb(252,165,10)"),
     (1650, "rgb(246,215,70)"), (2100, "rgb(252,255,164)")]]
 
-LATENT_MELT_HM = 270.0   # kJ/kg (fusion of hot metal incl. carburisation effects)
-LATENT_MELT_SLAG = 500.0  # kJ/kg
-
-
-def _window(T, centre, width):
-    """Normalised Gaussian (1/K)."""
-    return math.exp(-0.5 * ((T - centre) / width) ** 2) / (width * math.sqrt(2 * math.pi))
-
-
-def _build(inp, ctx):
-    geo = ctx["geometry"]["geo"]
-    mb, en = ctx["mass_balance"], ctx["energy_balance"]
-    # descending solids lose oxygen, coke (solution loss) and volatiles: the heat-capacity flow
-    # shrinks from the full burden at the top to hot metal + slag + raceway coke at the tuyeres
-    m_top = (mb["m_ore"] + mb["coke"]["wet"] + mb["lime"]) / 3600.0                     # kg/s
-    C_coke_raceway = max(mb["C_tuyere"] - mb["pci"]["C"] / 12.011, 0.0) * 12.011
-    m_bot = (mb["hm"] + mb["m_slag"] + C_coke_raceway) / 3600.0
-    gas_top = {k: v / 3600.0 for k, v in mb["gas"].items()}                 # kmol/s
-    gas_top["H2O"] -= mb["n_H2O_charge"] / 3600.0                           # moisture joins only near the top
-    gas_bosh = {k: v / 3600.0 for k, v in ctx["energy_balance"]["raceway_gas"].items()}
-    sinks = [  # (kW total, centre degC, width K)
-        (en["Q_evap"] / 3600.0, 100.0, 15.0),
-        (en["Q_calc"] / 3600.0, 850.0, 50.0),
-        (en["Q_dr"] / 3600.0, inp["t_dr"], 70.0),
-        ((mb["hm"] * LATENT_MELT_HM + mb["m_slag"] * LATENT_MELT_SLAG) / 3600.0,
-         0.5 * (inp["t_soft"] + inp["t_melt"]), max((inp["t_melt"] - inp["t_soft"]) / 4, 20.0)),
-    ]
-    z0, z1 = geo.z_tuyere, geo.z_stockline
-    # wall heat loss above the tuyeres, distributed by wall area (~ diameter)
-    q_loss = max(en["Q_loss"], 0.0) / 3600.0 * 0.6          # ~60 % of losses above tuyeres (rest hearth/tuyeres)
-    perim_int = sum(geo.radius(z0 + (i + 0.5) * (z1 - z0) / 200) for i in range(200)) * (z1 - z0) / 200
-
-    def _sig(T, c, w):
-        return 1.0 / (1.0 + math.exp(-max(min((T - c) / w, 60), -60)))
-
-    def W_g(Tg):
-        f = _sig(Tg, inp["t_dr"] + 150, 80)                   # 1 = bosh gas, 0 = shaft gas
-        return f * cp_mix(gas_bosh, Tg) + (1 - f) * cp_mix(gas_top, Tg)   # kmol/s * J/mol/K = kW/K
-
-    def W_s(Ts):
-        m_s = m_bot + (m_top - m_bot) * (1 - _sig(Ts, 950, 120))
-        w = m_s * cp_solid_burden(Ts)
-        for Q, c, wd in sinks:
-            w += Q * _window(Ts, c, wd)
-        return w
-
-    # lookup tables (1 K resolution) make the iterative solver ~10x faster - important in the browser
-    T_MAX = 2600
-    Wg_tab = [W_g(float(T)) for T in range(T_MAX + 1)]
-    Ws_tab = [W_s(float(T)) for T in range(T_MAX + 1)]
-    # heat-transfer coefficient: shaft value in the granular zone, lower value in the coke/dripping zone
-    hv_tab = [inp["h_v"] + (inp["h_v_low"] - inp["h_v"]) * _sig(float(T), inp["t_soft"], 25) for T in range(T_MAX + 1)]
-
-    def _ix(T):
-        return 0 if T < 0 else (T_MAX if T > T_MAX else int(T))
-
-    def solve(n=240, tol=0.05, max_iter=800):
-        """Alternate an upward gas march and a downward solids march until both profiles converge.
-
-        Each step uses the exact exponential solution of dT/dz = -(hA/W)(T - T_other), which is
-        unconditionally stable even when the heat-transfer length is much shorter than the cell.
-        """
-        exp = math.exp
-        dz = (z1 - z0) / n
-        zs = [z0 + i * dz for i in range(n + 1)]
-        zm = [z + dz / 2 for z in zs[:-1]]
-        A = [geo.area(z) * dz for z in zm]
-        qw = [q_loss * geo.radius(z) / perim_int * dz for z in zm]
-        T_raft, T_ch = en["T_raft"], inp["t_charge"]
-        Tg = [T_raft - (T_raft - 200) * i / n for i in range(n + 1)]
-        Ts = [1450 - (1450 - T_ch) * i / n for i in range(n + 1)]
-        it = 0
-        for it in range(max_iter):
-            change = 0.0
-            Tg[0] = T_raft
-            hA = [hv_tab[_ix(0.5 * (Ts[i] + Ts[i + 1]))] * A[i] for i in range(n)]
-            for i in range(n):
-                Tsm = 0.5 * (Ts[i] + Ts[i + 1])
-                wg = Wg_tab[_ix(Tg[i])]
-                new = Tsm + (Tg[i] - Tsm) * exp(-hA[i] / wg) - qw[i] / wg
-                d = abs(new - Tg[i + 1])
-                if d > change:
-                    change = d
-                Tg[i + 1] = new
-            Ts[n] = T_ch
-            for i in range(n - 1, -1, -1):
-                Tgm = 0.5 * (Tg[i] + Tg[i + 1])
-                new = Tgm + (Ts[i + 1] - Tgm) * exp(-hA[i] / Ws_tab[_ix(Ts[i + 1])])
-                d = abs(new - Ts[i])
-                if d > change:
-                    change = d
-                Ts[i] = new
-            if change < tol:
-                break
-        return list(zip(zs, Tg, Ts)), it + 1
-
-    return solve, W_g, W_s, sinks
-
 
 def compute(inp, ctx):
-    solve, W_g, W_s, sinks = _build(inp, ctx)
-    prof, iterations = solve()
     geo = ctx["geometry"]["geo"]
-    z_t = geo.z_tuyere
-    profile = prof[::2]
-    if profile[-1] != prof[-1]:
-        profile.append(prof[-1])
+    sh = ctx["mass_balance"]["shaft"]
+    rows = sh["rows"]
+    profile = [(r["z"], r["Tg"], r["Ts"]) for r in rows]
 
-    # thermal reserve zone: region where Tg - Ts < 50 K and 800 < Ts < 1100
+    # thermal reserve zone: Tg - Ts < 50 K and 750 < Ts < 1100 degC
     trz = [p for p in profile if p[1] - p[2] < 50 and 750 < p[2] < 1100]
     trz_range = (min(p[0] for p in trz), max(p[0] for p in trz)) if trz else None
     trz_T = sum(p[2] for p in trz) / len(trz) if trz else None
 
     def z_at(T):
-        """Height where Ts crosses T (on the axis-equivalent 1-D profile)."""
         for (za, _, ta), (zb, _, tb) in zip(profile, profile[1:]):
             if (ta - T) * (tb - T) <= 0 and ta != tb:
                 return za + (T - ta) * (zb - za) / (tb - ta)
         return None
 
-    return {"profile": profile, "T_top_pred": prof[-1][1], "Ts_tuyere": prof[0][2],
+    return {"profile": profile, "T_top_pred": sh["T_top"], "Ts_tuyere": sh["t_bottom"],
             "trz_range": trz_range, "trz_T": trz_T,
-            "z_soft": z_at(inp["t_soft"]), "z_melt": z_at(inp["t_melt"]), "z_tuyere": z_t,
-            "W_ratio_top": W_s(200) / W_g(250), "iterations": iterations}
+            "z_soft": z_at(inp["t_soft"]), "z_melt": z_at(inp["t_melt"]), "z_tuyere": geo.z_tuyere,
+            "P": [(r["z"], r["P"]) for r in rows]}
 
 
 def _interp(profile, z, col):
@@ -172,7 +84,7 @@ def _interp(profile, z, col):
         return profile[0][col]
     for a, b in zip(profile, profile[1:]):
         if a[0] <= z <= b[0]:
-            f = (z - a[0]) / (b[0] - a[0])
+            f = (z - a[0]) / (b[0] - a[0]) if b[0] != a[0] else 0.0
             return a[col] + f * (b[col] - a[col])
     return profile[-1][col]
 
@@ -201,13 +113,14 @@ def temperature_field(inp, ctx, nr=41, nz=90):
             xi = abs(x) / rz
             shift = s * (1 - xi ** 2) - 0.25 * s     # centre hotter, wall slightly cooler
             ze = z - shift * min(1.0, (z - geo.z_tuyere) / 3.0)
-            row.append(round(_interp(prof, max(ze, geo.z_tuyere), 2), 1))
+            row.append(round(_interp(prof, max(min(ze, geo.z_stockline), geo.z_tuyere), 2), 1))
         field.append(row)
     return xs, zs, field
 
 
 def report(inp, ctx):
     t = ctx["temperature"]
+    sh = ctx["mass_balance"]["shaft"]
     geo = ctx["geometry"]["geo"]
     prof = t["profile"]
     zs = [round(p[0], 3) for p in prof]
@@ -223,15 +136,24 @@ def report(inp, ctx):
         annotations.append({"xref": "paper", "x": 0.02, "y": sum(t["trz_range"]) / 2, "text": "Thermal reserve zone",
                             "showarrow": False, "xanchor": "left", "font": {"color": "#5fa8d3"}})
     hearth = [[0, inp["t_hm"]], [geo.z_tuyere, inp["t_hm"]]]
-    axial = chart("axial", "Axial temperature profile (1-D)", [
-        {"type": "scatter", "x": [round(p[1], 1) for p in prof], "y": zs, "name": "Gas Tg", "mode": "lines",
+    axial = chart("axial", "Axial temperature profile (Muchi 1-D model)", [
+        {"type": "scatter", "x": [round(p[1], 1) for p in prof], "y": zs, "name": "Gas T", "mode": "lines",
          "line": {"color": "#ff5a1f", "width": 3}},
-        {"type": "scatter", "x": [round(p[2], 1) for p in prof], "y": zs, "name": "Solids Ts", "mode": "lines",
+        {"type": "scatter", "x": [round(p[2], 1) for p in prof], "y": zs, "name": "Solids t", "mode": "lines",
          "line": {"color": "#5fa8d3", "width": 3}},
         {"type": "scatter", "x": [h[1] for h in hearth], "y": [h[0] for h in hearth], "name": "Liquids (hearth)",
          "mode": "lines", "line": {"color": "#c9a227", "width": 3, "dash": "dot"}},
     ], {"height": 560, "xaxis": {"title": "Temperature (°C)"}, "yaxis": {"title": "Height above hearth floor (m)"},
-        "shapes": zone_shapes, "annotations": annotations})
+        "shapes": zone_shapes, "annotations": annotations},
+        note="Gas temperature at the tuyere level is the cross-section mean of Muchi Eq. 92, "
+             "not the flame temperature.")
+
+    P = t["P"]
+    pressure = chart("pressure", "Gas pressure along the shaft (Ergun, Eq. 74)", [
+        {"type": "scatter", "x": [round((p - 1.0) * 1.01325, 4) for _, p in P], "y": [round(z, 3) for z, _ in P],
+         "mode": "lines", "name": "p (bar g)", "line": {"color": "#c9a227", "width": 3}},
+    ], {"height": 420, "xaxis": {"title": "Pressure (bar g)"}, "yaxis": {"title": "Height (m)"},
+        "shapes": zone_shapes, "showlegend": False})
 
     xs, zg, field = temperature_field(inp, ctx)
     contour = chart("field", "Temperature field in the vertical section (solids, °C)", [{
@@ -246,7 +168,8 @@ def report(inp, ctx):
                                          "size": inp["t_melt"] - inp["t_soft"]},
         "line": {"width": 3, "color": "#7CFC9A", "dash": "dash"}, "name": "Cohesive zone", "hoverinfo": "skip",
     }], {"height": 620, "xaxis": {"title": "Radius (m)", "scaleanchor": "y"}, "yaxis": {"title": "Height (m)"}},
-        note="Dashed green lines bound the cohesive zone (softening → melting isotherms).")
+        note="Axial values from the 1-D Muchi solution; the radial shape of the isotherms is an assumption "
+             "(central gas-flow index). Dashed green lines bound the cohesive zone.")
 
     rows = []
     for zn in geo.zones:
@@ -254,25 +177,32 @@ def report(inp, ctx):
         if zn["name"] == "Hearth":
             rows.append([zn["name"], zm, inp["t_hm"], inp["t_hm"], "Liquid iron & slag, deadman coke"])
             continue
+        zm = min(max(zm, geo.z_tuyere), geo.z_stockline)
         Tg, Ts = _interp(prof, zm, 1), _interp(prof, zm, 2)
         rows.append([zn["name"], zm, Tg, Ts, _state(Ts, inp)])
-    rows.insert(1, ["Raceway / tuyeres", geo.z_tuyere, ctx["energy_balance"]["T_raft"], prof[0][2], "Combustion zone"])
+    rows.insert(1, ["Raceway / tuyeres", geo.z_tuyere, ctx["energy_balance"]["T_raft"], prof[0][2],
+                    "Combustion zone (flame T = RAFT)"])
+    bar = lambda atm: (atm - 1.0) * 1.01325
     warnings = []
-    if abs(t["T_top_pred"] - inp["t_top"]) > 60:
-        warnings.append(f"Predicted top gas temperature ({t['T_top_pred']:.0f} °C) differs from the value used in "
-                        f"the energy balance ({inp['t_top']:.0f} °C). Adjust h_v or the top gas temperature input.")
+    if sh["fs_bottom"] < 0.85:
+        warnings.append(f"Only {sh['fs_bottom'] * 100:.0f} % of the iron oxide is reduced at the tuyere level; the rest "
+                        "is reduced directly in the hearth (coke consumption rises). Check the kinetic "
+                        "parameters or the burden sizes.")
     return {
         "kpis": [
-            kpi("RAFT (gas at tuyeres)", prof[0][1], "°C", 0),
-            kpi("Predicted top gas T", t["T_top_pred"], "°C", 0, f"Energy balance input {inp['t_top']:.0f} °C"),
+            kpi("Predicted top gas T", t["T_top_pred"], "°C", 0, "Muchi model (used in the energy balance)",
+                "ok" if 80 <= t["T_top_pred"] <= 250 else "warn"),
+            kpi("Burden T at stockline", sh["t_top"], "°C", 0, "Muchi Eq. 89"),
             kpi("Thermal reserve zone T", t["trz_T"] or 0.0, "°C", 0, "Typical 850-1000 °C"),
             kpi("TRZ height range", f"{t['trz_range'][0]:.1f}–{t['trz_range'][1]:.1f}" if t["trz_range"] else "n/a", "m"),
             kpi("Cohesive zone (axis-avg.)",
                 f"{t['z_melt']:.1f}–{t['z_soft']:.1f}" if t["z_soft"] and t["z_melt"] else "n/a", "m"),
-            kpi("Solids T at tuyere level", prof[0][2], "°C", 0),
-            kpi("Heat-capacity ratio (top)", t["W_ratio_top"], "Ws/Wg", 2, "Upper-zone thermal ratio"),
+            kpi("Gas T at tuyere level", sh["T_bottom"], "°C", 0, "Cross-section mean (Eq. 92)"),
+            kpi("Solids T at tuyere level", sh["t_bottom"], "°C", 0),
+            kpi("Blast pressure (calc.)", bar(sh["P_bottom"]), "bar g", 2,
+                f"Shaft Δp {bar(sh['P_bottom']) - bar(sh['P_top']):.2f} bar"),
         ],
-        "charts": [axial, contour],
+        "charts": [axial, pressure, contour],
         "tables": [table("Temperature by zone (mid-height)", ["Zone", "z (m)", "Gas T (°C)", "Solid T (°C)", "State"],
                          rows, 1)],
         "warnings": warnings,
@@ -292,5 +222,5 @@ def _state(Ts, inp):
 
 
 SECTION = Section("temperature", "Temperature Distribution",
-                  "Axial gas & solid temperatures from a counter-current heat-exchange model, plus a 2-D field.",
+                  "Axial gas & solid temperatures and gas pressure from the Muchi (1967) kinetic shaft model.",
                   compute, report, INPUTS, icon="thermo")

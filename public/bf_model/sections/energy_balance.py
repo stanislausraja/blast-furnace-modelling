@@ -4,6 +4,12 @@ Hess-law balance with reference state 25 degC. Reaction heats use standard
 enthalpies of formation; fuels are treated as their elements (their small
 heat of formation is lumped into the PCI decomposition heat). Heat losses
 (stave/cooling water + shell) are the closing term.
+
+The top-gas temperature and composition are outputs of the Muchi shaft
+model (no longer inputs), so this balance and the temperature profile use
+the same top gas.  The closing heat loss is split into the shaft wall loss
+computed by the Muchi model and the remainder (bosh below the tuyeres,
+tuyeres, hearth), which must be positive for a thermally feasible furnace.
 """
 
 from ..core.constants import M, HF, NM3_PER_KMOL
@@ -13,7 +19,6 @@ from ..core.thermo import h_gas, h_mix, h_hot_metal, h_slag, solve_temperature
 INPUTS = [
     Group("thermal", "Thermal Conditions", [
         Field("t_blast", "Hot blast temperature", "°C", 1150.0, 600, 1350, 5),
-        Field("t_top", "Top gas temperature", "°C", 150.0, 60, 400, 5),
         Field("t_hm", "Hot metal tapping temperature", "°C", 1500.0, 1350, 1600, 5),
         Field("t_slag", "Slag tapping temperature", "°C", 1530.0, 1380, 1650, 5),
         Field("t_coke_raceway", "Coke temperature entering raceway", "°C", 1500.0, 1200, 1700, 10),
@@ -48,6 +53,7 @@ def raft(inp, mb):
 
 def compute(inp, ctx):
     mb = ctx["mass_balance"]
+    t_top = mb["shaft"]["T_top"]
     k = 1000.0  # kmol*kJ/mol -> kJ
     g = mb["gas"]
     warnings = []
@@ -74,8 +80,8 @@ def compute(inp, ctx):
         ("PCI decomposition", mb["pci"]["dry"] * inp["pci_crack"]),
         ("Sensible heat of hot metal", mb["hm"] * h_hot_metal(inp["t_hm"])),
         ("Sensible heat of slag", mb["m_slag"] * h_slag(inp["t_slag"])),
-        ("Sensible heat of top gas", h_mix(g, inp["t_top"]) * k),
-        ("Sensible heat of dust", mb["dust"] * 0.9 * (inp["t_top"] - 25)),
+        ("Sensible heat of top gas", h_mix(g, t_top) * k),
+        ("Sensible heat of dust", mb["dust"] * 0.9 * (t_top - 25)),
     ]
     Q_in = sum(v for _, v in supply)
     Q_used = sum(v for _, v in demand)
@@ -83,6 +89,12 @@ def compute(inp, ctx):
     if Q_loss < 0:
         warnings.append("Heat demand exceeds supply (negative heat loss): the furnace would cool down. "
                         "Increase fuel rate or blast temperature.")
+    Q_wall_shaft = mb["shaft"]["Q_wall"]
+    Q_lower = Q_loss - Q_wall_shaft
+    if Q_loss >= 0 and Q_lower < 0:
+        warnings.append("The shaft wall loss computed by the Muchi model exceeds the total heat loss left by the "
+                        "balance: nothing remains for the hearth/tuyere zone. The furnace is thermally short — "
+                        "raise blast temperature or lower the wall heat-transfer coefficient / PCI.")
     T_raft, raceway_gas, _ = raft(inp, mb)
     if not 1900 <= T_raft <= 2400:
         warnings.append(f"RAFT {T_raft:.0f} °C is outside the usual 1900–2400 °C operating window.")
@@ -91,6 +103,7 @@ def compute(inp, ctx):
             + (-HF["SiO2"] + 2 * HF["CO"]) * mb["n_Si"] + (-HF["MnO"] + HF["CO"]) * mb["n_Mn"]
             + (-HF["P2O5"] / 2 + 2.5 * HF["CO"]) * mb["n_P"]) * k
     return {"supply": supply, "demand": demand, "Q_in": Q_in, "Q_used": Q_used, "Q_loss": Q_loss,
+            "Q_wall_shaft": Q_wall_shaft, "Q_lower": Q_lower, "t_top": t_top,
             "T_raft": T_raft, "raceway_gas": raceway_gas, "Q_dr": Q_dr,
             "Q_calc": (HF["CaO"] + HF["CO2"] - HF["CaCO3"]) * mb["n_caco3"] * k,
             "Q_evap": (HF["H2O_g"] - HF["H2O_l"]) * n_moist_l * k, "warnings": warnings}
@@ -136,14 +149,20 @@ def report(inp, ctx):
             kpi("Bosh gas CO", rg_pct["CO"], "vol %", 1),
             kpi("Bosh gas H₂", rg_pct["H2"], "vol %", 1),
             kpi("Hot metal enthalpy", h_hot_metal(inp["t_hm"]) / 1000, "GJ/tHM", 3),
-            kpi("Top gas sensible heat", GJ(dict(e["demand"])["Sensible heat of top gas"]) * per_t, "GJ/tHM", 2),
+            kpi("Top gas sensible heat", GJ(dict(e["demand"])["Sensible heat of top gas"]) * per_t, "GJ/tHM", 2,
+            f"Top gas {e['t_top']:.0f} °C (Muchi)"),
+        kpi("Shaft wall loss (Muchi)", GJ(e["Q_wall_shaft"]) * per_t, "GJ/tHM", 2, "Stockline → tuyeres"),
+        kpi("Remaining loss (tuyeres, hearth)", GJ(e["Q_lower"]) * per_t, "GJ/tHM", 2,
+            "Closing term − shaft wall loss", "ok" if e["Q_lower"] >= 0 else "bad"),
         ],
         "equations": [{
             "title": "Overall enthalpy balance", "unit": "GJ/tHM",
             "terms": [
                 {"name": "Q supply", "items": [[n, GJ(v) * per_t] for n, v in e["supply"]]},
                 {"name": "Q demand", "items": [[n, GJ(v) * per_t] for n, v in e["demand"]], "side": "out"},
-                {"name": "Q loss", "items": [["Cooling & shell losses", GJ(e["Q_loss"]) * per_t]], "side": "out"},
+                {"name": "Q loss", "items": [["Shaft wall (Muchi)", GJ(e["Q_wall_shaft"]) * per_t],
+                                             ["Tuyeres, bosh & hearth (rest)", GJ(e["Q_lower"]) * per_t]],
+                 "side": "out"},
             ],
             "lhs_total": GJ(e["Q_in"]) * per_t, "rhs_total": GJ(e["Q_used"] + e["Q_loss"]) * per_t,
         }],

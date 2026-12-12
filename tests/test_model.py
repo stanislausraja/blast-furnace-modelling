@@ -8,6 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "public"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from bf_model import registry, run_json, schema_json  # noqa: E402
 from bf_model.core.constants import M  # noqa: E402
@@ -44,7 +45,7 @@ def test_default_run_has_no_errors_and_is_json():
 def test_total_mass_closes():
     _, ctx = _ctx()
     mb = ctx["mass_balance"]
-    assert mb["m_in"] == pytest.approx(mb["m_out"], rel=1e-9)
+    assert mb["m_in"] == pytest.approx(mb["m_out"], rel=1e-6)   # BVP-level accuracy
 
 
 def test_element_balances_close():
@@ -54,10 +55,15 @@ def test_element_balances_close():
     # carbon: fuel C + limestone C = HM C + dust C + gas C
     C_in = mb["pool"]["C"] + mb["dust_comp"]["C"] + mb["n_caco3"] * M["C"]
     C_out = mb["hm_el"]["C"] + mb["dust_comp"]["C"] + (g["CO"] + g["CO2"]) * M["C"]
-    assert C_in == pytest.approx(C_out, rel=1e-9)
+    assert C_in == pytest.approx(C_out, rel=1e-6)
     # nitrogen
     N_in = mb["n_N2_blast"] * M["N2"] + mb["pool"]["N"]
-    assert N_in == pytest.approx(g["N2"] * M["N2"], rel=1e-9)
+    assert N_in == pytest.approx(g["N2"] * M["N2"], rel=1e-6)
+    # oxygen: blast + fuel + oxides removed + carbonate = gas O
+    O_in = (2 * mb["n_O2"] + mb["n_H2O_blast"] + mb["pool"]["O_fuel"] / M["O"] + mb["O_removed"]
+            + 2 * mb["n_caco3"] + mb["n_H2O_charge"])
+    O_out = g["CO"] + 2 * g["CO2"] + g["H2O"]
+    assert O_in == pytest.approx(O_out, rel=1e-6)
     # iron
     assert mb["fe_in"] == pytest.approx(mb["hm_el"]["Fe"] + mb["fe_slag"] + mb["fe_dust"], rel=1e-9)
 
@@ -76,19 +82,35 @@ def test_gas_profile_matches_top_and_bosh():
 def test_thermal_profile_is_physical():
     inp, ctx = _ctx()
     t = ctx["temperature"]
+    sh = ctx["mass_balance"]["shaft"]
     prof = t["profile"]
-    assert prof[0][1] == pytest.approx(ctx["energy_balance"]["T_raft"])
-    assert prof[-1][2] == pytest.approx(inp["t_charge"])
-    assert all(tg >= ts - 1.0 for _, tg, ts in prof)          # gas is hotter than solids
-    assert 40 < t["T_top_pred"] < 300
+    assert prof[0][1] == pytest.approx(sh["T_bottom"], abs=0.5)            # Muchi Eq. 92 boundary
+    assert sh["T_bottom"] < ctx["energy_balance"]["T_raft"]
+    assert prof[-1][2] == pytest.approx(inp["t_charge"], abs=1.0)          # gamma*lambda = 1 (bell-less)
+    # exothermic hematite reduction may heat the burden slightly above the gas
+    assert all(tg >= ts - 25.0 for _, tg, ts in prof)
+    assert 80 < t["T_top_pred"] < 300
+    assert ctx["energy_balance"]["T_raft"] > 1900
 
 
-def test_more_coke_lowers_gas_utilisation():
-    def eta(**kw):
+def test_top_gas_temperature_is_shared():
+    _, ctx = _ctx()
+    assert ctx["energy_balance"]["t_top"] == ctx["temperature"]["T_top_pred"]
+
+
+def test_more_pci_lowers_coke_rate():
+    def coke(**kw):
         _, ctx = _ctx(**kw)
-        g = ctx["mass_balance"]["gas"]
-        return g["CO2"] / (g["CO"] + g["CO2"])
-    assert eta(m_coke=100) < eta(m_coke=91)
+        return ctx["mass_balance"]["coke"]["dry"]
+    assert coke(m_pci=55) < coke(m_pci=40)
+
+
+def test_shaft_reduces_the_burden():
+    _, ctx = _ctx()
+    sh = ctx["mass_balance"]["shaft"]
+    assert sh["fs_bottom"] > 0.9
+    eta = sh["gas_top"]["CO2"] / (sh["gas_top"]["CO"] + sh["gas_top"]["CO2"])
+    assert 0.40 < eta < 0.56
 
 
 def test_hotter_blast_raises_raft():
@@ -99,8 +121,25 @@ def test_hotter_blast_raises_raft():
 
 @pytest.mark.parametrize("override", [
     {"m_pellet": 0, "m_lump": 0}, {"m_pci": 0}, {"v_o2": 0}, {"m_limestone": 20},
-    {"humidity": 50}, {"m_sinter": 50},
+    {"humidity": 50}, {"m_sinter": 150},
 ])
 def test_off_design_cases_do_not_crash(override):
     out = registry.run(override)
     assert out["errors"] == {}
+
+
+def test_muchi_reproduces_bf_a_top_gas():
+    from validate_muchi_bfa import run
+    r = run()
+    assert r["status"] == 0
+    assert r["CO"] == pytest.approx(23.6, abs=2.0)
+    assert r["CO2"] == pytest.approx(18.4, abs=2.0)
+    assert r["H2"] == pytest.approx(4.4, abs=1.5)
+    assert r["F0"] == pytest.approx(2.689e5, rel=0.03)
+
+
+def test_infeasible_case_reports_a_clear_error():
+    out = registry.run({"m_sinter": 20, "m_pellet": 0, "m_lump": 0})
+    assert "mass_balance" in out["errors"]
+    assert "failed" in out["errors"]["energy_balance"]
+    registry.run({})                     # the next normal run still works

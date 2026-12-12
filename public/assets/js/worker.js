@@ -32,6 +32,8 @@ async function loadModelFiles() {
 async function init() {
   postMessage({ type: "progress", text: "Downloading Python runtime…" });
   pyodide = await loadPyodide();
+  postMessage({ type: "progress", text: "Loading NumPy & SciPy (Muchi shaft model solver)…" });
+  await pyodide.loadPackage(["numpy", "scipy"]);
   postMessage({ type: "progress", text: "Loading blast furnace model…" });
   const version = await loadModelFiles();
   pyodide.runPython(`

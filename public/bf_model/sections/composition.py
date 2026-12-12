@@ -1,104 +1,71 @@
-"""Solid, gas and product composition at every height of the furnace.
+"""Solid, gas and product composition at every height — Muchi (1967) kinetics.
 
-Reduction of the iron oxides follows the stepwise path
-    Fe2O3 -> Fe3O4 -> FeO -> Fe
-with each step's progress a smooth function of the local *solid* temperature
-(from the thermal model). The last step is split into indirect (gas) and
-direct (carbon / solution-loss) reduction using the degree of direct reduction
-r_d obtained from the mass balance, so the profiles are consistent with the
-top-gas analysis at the stockline and with the bosh gas at the tuyeres.
+Gas composition, fractional reduction f_s and limestone decomposition f_l
+are the solution of the Muchi shaft model (core/muchi.py):
 
-The gas composition at height z is the top gas minus everything the gas picks
-up above z (oxygen removed from the burden, solution-loss carbon, calcination
-CO2, moisture), i.e. an exact element balance over the volume above z.
+    R1  indirect reduction by CO   (unreacted-core model, Eq. 6, Eqs. 13-18)
+    R2  solution loss C + CO2      (Eq. 23, effectiveness factor Eq. 26)
+    R3  direct reduction of molten wüstite by coke (Eq. 31)
+    R4  limestone decomposition    (Eq. 41)
+    R5  indirect reduction by H2   (Eq. 48)
+    R6  C + H2O                    (Eq. 56)
+    R7  water-gas shift near equilibrium (Eq. 63)
+
+The iron-phase split assumes the sequential path Fe2O3 -> Fe3O4 -> FeO -> Fe
+with the stage limits f_s = 1/9 and 1/3 that Muchi uses for K1.
 """
-
-import math
 
 from ..core.constants import M, NM3_PER_KMOL
 from ..core.schema import Field, Group, Section, kpi, table, chart
+from ..core.shaft import fe_phases, interp_row
 
 INPUTS = [
-    Group("kinetics", "Reduction Path Parameters", [
-        Field("t_hem", "Fe₂O₃ → Fe₃O₄ (50 % conversion)", "°C", 520.0, 300, 800, 10),
-        Field("t_mag", "Fe₃O₄ → FeO (50 % conversion)", "°C", 740.0, 500, 950, 10),
-        Field("t_wus", "FeO → Fe indirect (50 % conversion)", "°C", 900.0, 700, 1100, 10),
-        Field("red_width", "Transition width", "K", 45.0, 10, 150, 5,
-              "Spread of each reduction step (larger = slower kinetics / wider zone)"),
-    ], "Temperature windows of the stepwise reduction (semi-empirical).", True),
+    Group("kinetics", "Reaction Kinetics (Muchi model)", [
+        Field("eps_ore", "Ore particle porosity ε_p", "–", 0.25, 0.05, 0.5, 0.01,
+              "Sets the intraparticle diffusivity, Muchi Eqs. 9-11"),
+        Field("k2_pre", "Solution-loss pre-exponential factor k₂,₀", "×10¹⁴ m³/kg·h", 2.99, 0.01, 30, 0.01,
+              "Muchi Eq. 25 prints 2.99×10³, which makes C + CO₂ negligible; 2.99×10¹⁴ is the calibrated default"),
+        Field("kin_mult", "Kinetic rate multiplier", "×", 1.0, 0.2, 5, 0.05,
+              "Calibration factor applied to R1-R6 (1 = Muchi's rate constants)"),
+        Field("rate_basis_p", "Gas concentration at local pressure (1) or 1 atm (0)", "–", 1.0, 0, 1, 1,
+              "Muchi used 1 atm (273/22.4t); 1 = use the local gas pressure (physically consistent)"),
+    ], "Rate parameters of the overall reaction rates R1-R6.", True),
+]
+
+# BF (A), Muchi 1967 Tables 1, 4, 6 vs this implementation (tests/validate_muchi_bfa.py)
+VALIDATION = [
+    # quantity, measured, Muchi 1967, this model (N from paper), this model (N from burden volume)
+    ["Top gas CO (vol %, dry)", 23.6, 23.9, 27.0, 22.9],
+    ["Top gas CO₂ (vol %, dry)", 18.4, 18.4, 16.6, 19.4],
+    ["Top gas H₂ (vol %, dry)", 4.4, 5.6, 4.5, 4.7],
+    ["Top gas volume (10⁵ Nm³/h)", "–", 2.689, 2.717, 2.656],
+    ["Top gas temperature (K)", 482, 572, 630, 622],
+    ["Fractional reduction at tuyere level", "–", "≈1", 0.961, 0.986],
+    ["Shaft pressure drop (atm)", 1.48, "–", 0.89, 0.85],
 ]
 
 
-def _L(T, c, w):
-    x = (T - c) / w
-    if x > 60:
-        return 1.0
-    if x < -60:
-        return 0.0
-    return 1.0 / (1.0 + math.exp(-x))
-
-
-def state_at(Ts, inp, mb):
-    """Solid & gas state for a given local solid temperature."""
-    w = inp["red_width"]
-    nFe3, nFe2 = 2 * mb["n_fe2o3"], mb["n_feo"]
-    h0 = nFe3 / (nFe3 + nFe2)
-    w0 = 1 - h0
-    y0 = 1.5 * h0 + w0
-    r_d = min(max(mb["r_d"], 0.0), 1.0)
-    p1, p2 = _L(Ts, inp["t_hem"], w), _L(Ts, inp["t_mag"], w)
-    p3i, p3d = _L(Ts, inp["t_wus"], w), _L(Ts, inp["t_dr"], 50.0)
-    p3 = (1 - r_d) * p3i + r_d * p3d
-    hem = h0 * (1 - p1)
-    m_formed = h0 * p1
-    mag = m_formed * (1 - p2)
-    wpool = w0 + m_formed * p2
-    wus, fe = wpool * (1 - p3), wpool * p3
-    y = 1.5 * hem + 4 / 3 * mag + wus
-    y12 = 1.5 * hem + 4 / 3 * mag + wus + fe
-    frac12 = (y0 - y12) / (y0 - 1) if y0 - 1 > 1e-9 else 1.0
-    RD = 1 - y / y0
-
-    # ------------------------------------------------ gas at this height
-    nFe = mb["n_Fe_HM"]
-    O12_total = mb["O_fe_removed"] - nFe
-    O_ind_above = O12_total * frac12 + nFe * (1 - r_d) * wpool * p3i
-    O_dir_above = nFe * r_d * wpool * p3d + mb["O_SiMnP"] * p3d
-    phi_H = mb["n_H2O_red"] / mb["O_ind"] if mb["O_ind"] > 0 else 0.0
-    pc, pe = _L(Ts, 850, 40), _L(Ts, 100, 10)
-    g = mb["gas"]
-    C = g["CO"] + g["CO2"] - O_dir_above - mb["n_caco3"] * pc
-    O = g["CO"] + 2 * g["CO2"] - (1 - phi_H) * O_ind_above - O_dir_above - 2 * mb["n_caco3"] * pc
-    gas = {
-        "CO": max(2 * C - O, 0.0), "CO2": max(O - C, 0.0),
-        "H2": g["H2"] + phi_H * O_ind_above,
-        "H2O": max(g["H2O"] - phi_H * O_ind_above - mb["n_H2O_charge"] * pe, 0.0),
-        "N2": g["N2"],
-    }
-    tot = sum(gas.values())
-    eta = gas["CO2"] / (gas["CO"] + gas["CO2"]) if gas["CO"] + gas["CO2"] > 0 else 0
-    melt = _L(Ts, 0.5 * (inp["t_soft"] + inp["t_melt"]), max((inp["t_melt"] - inp["t_soft"]) / 6, 5))
-    dr_frac = O_dir_above / (mb["C_DR"]) if mb["C_DR"] > 0 else 0
-    return {
-        "fe_phase": {"Fe₂O₃": hem * 100, "Fe₃O₄": mag * 100, "FeO": wus * 100, "Fe (metallic)": fe * 100},
-        "RD": RD * 100, "gas_pct": {k: v / tot * 100 for k, v in gas.items()}, "gas": gas, "eta_co": eta * 100,
-        "melt": melt * 100, "dr_frac": min(max(dr_frac, 0.0), 1.0), "calc": pc * 100,
-    }
+def state_at_row(r, inp):
+    melt_c = 0.5 * (inp["t_soft"] + inp["t_melt"])
+    w = max((inp["t_melt"] - inp["t_soft"]) / 6, 5)
+    import math
+    melt = 1.0 / (1.0 + math.exp(-max(min((r["Ts"] - melt_c) / w, 60), -60)))
+    g = r["gas"]
+    eta = g["CO2"] / (g["CO"] + g["CO2"]) if g["CO"] + g["CO2"] > 0 else 0
+    return {"fe_phase": fe_phases(r["fs"]), "RD": r["fs"] * 100, "gas_pct": r["gas_pct"], "gas": g,
+            "eta_co": eta * 100, "melt": melt * 100, "calc": r["fl"] * 100}
 
 
 def compute(inp, ctx):
-    mb = ctx["mass_balance"]
-    t = ctx["temperature"]
-    prof = t["profile"]
-    rows = [(z, Tg, Ts, state_at(Ts, inp, mb)) for z, Tg, Ts in prof]
+    sh = ctx["mass_balance"]["shaft"]
+    rows = [(r["z"], r["Tg"], r["Ts"], state_at_row(r, inp)) for r in sh["rows"]]
     return {"rows": rows}
 
 
 def _zone_rows(inp, ctx):
-    from .temperature import _interp, _state
+    from .temperature import _state
     geo = ctx["geometry"]["geo"]
-    mb, en = ctx["mass_balance"], ctx["energy_balance"]
-    prof = ctx["temperature"]["profile"]
+    rows = ctx["mass_balance"]["shaft"]["rows"]
     zones = []
     for zn in geo.zones:
         if zn["name"] == "Hearth":
@@ -106,8 +73,8 @@ def _zone_rows(inp, ctx):
         z_lo = max(zn["z0"], geo.z_tuyere)
         z_hi = min(zn["z1"], geo.z_stockline)
         zm = 0.5 * (z_lo + z_hi)
-        Ts, Tg = _interp(prof, zm, 2), _interp(prof, zm, 1)
-        zones.append((zn["name"], zn["z0"], zn["z1"], zm, Tg, Ts, state_at(Ts, inp, mb), _state(Ts, inp)))
+        r = interp_row(rows, zm)
+        zones.append((zn["name"], zn["z0"], zn["z1"], zm, r["Tg"], r["Ts"], state_at_row(r, inp), _state(r["Ts"], inp)))
     return zones
 
 
@@ -122,7 +89,7 @@ def zone_info(inp, ctx):
         fp = s["fe_phase"]
         out.append({"name": name, "z0": z0, "z1": z1, "state": state, "items": [
             ["Gas temperature", round(Tg), "°C"], ["Solid temperature", round(Ts), "°C"],
-            ["Reduction degree", round(s["RD"], 1), "%"], ["Gas utilisation ηCO", round(s["eta_co"], 1), "%"],
+            ["Fractional reduction fₛ", round(s["RD"], 1), "%"], ["Gas utilisation ηCO", round(s["eta_co"], 1), "%"],
             ["Gas CO / CO₂", f"{gp['CO']:.1f} / {gp['CO2']:.1f}", "vol %"],
             ["Gas H₂ / N₂", f"{gp['H2']:.1f} / {gp['N2']:.1f}", "vol %"],
             ["Iron as Fe₂O₃ / Fe₃O₄", f"{fp['Fe₂O₃']:.0f} / {fp['Fe₃O₄']:.0f}", "%"],
@@ -157,6 +124,7 @@ def zone_info(inp, ctx):
 def report(inp, ctx):
     c = ctx["composition"]
     mb = ctx["mass_balance"]
+    sh = mb["shaft"]
     rows = c["rows"]
     zs = [round(r[0], 3) for r in rows]
     phase_colors = {"Fe₂O₃": "#b03a2e", "Fe₃O₄": "#4a4a4a", "FeO": "#8e6c4a", "Fe (metallic)": "#9fb8c8"}
@@ -164,20 +132,32 @@ def report(inp, ctx):
         {"type": "scatter", "x": [round(r[3]["fe_phase"][k], 2) for r in rows], "y": zs, "name": k,
          "stackgroup": "fe", "orientation": "h", "mode": "lines", "line": {"width": 0.5, "color": col},
          "fillcolor": col} for k, col in phase_colors.items()
-    ], {"height": 520, "xaxis": {"title": "% of iron", "range": [0, 100]}, "yaxis": {"title": "Height (m)"}})
+    ], {"height": 520, "xaxis": {"title": "% of iron", "range": [0, 100]}, "yaxis": {"title": "Height (m)"}},
+        note="From the fractional reduction fₛ of the Muchi model, sequential path with stage limits 1/9 and 1/3.")
     gas_colors = {"CO": "#f08a24", "CO2": "#8c8c8c", "H2": "#5fa8d3", "H2O": "#9ad0ec", "N2": "#3f6e9a"}
     gas = chart("gas_profile", "Gas composition along the height (vol %, wet)", [
         {"type": "scatter", "x": [round(r[3]["gas_pct"][k], 2) for r in rows], "y": zs, "name": k, "mode": "lines",
          "line": {"width": 3, "color": col}} for k, col in gas_colors.items()
     ], {"height": 520, "xaxis": {"title": "vol %"}, "yaxis": {"title": "Height (m)"}})
-    progress = chart("progress", "Reduction degree, gas utilisation and melting", [
-        {"type": "scatter", "x": [round(r[3]["RD"], 2) for r in rows], "y": zs, "name": "Reduction degree (%)",
+    progress = chart("progress", "Reduction, gas utilisation, calcination and melting", [
+        {"type": "scatter", "x": [round(r[3]["RD"], 2) for r in rows], "y": zs, "name": "Fractional reduction fₛ (%)",
          "mode": "lines", "line": {"width": 3, "color": "#9fb8c8"}},
         {"type": "scatter", "x": [round(r[3]["eta_co"], 2) for r in rows], "y": zs, "name": "ηCO (%)",
          "mode": "lines", "line": {"width": 3, "color": "#f08a24"}},
         {"type": "scatter", "x": [round(r[3]["melt"], 2) for r in rows], "y": zs, "name": "Molten fraction (%)",
          "mode": "lines", "line": {"width": 3, "dash": "dot", "color": "#ff5a1f"}},
-    ], {"height": 520, "xaxis": {"title": "%", "range": [0, 102]}, "yaxis": {"title": "Height (m)"}})
+    ] + ([{"type": "scatter", "x": [round(r[3]["calc"], 2) for r in rows], "y": zs, "name": "Limestone decomposed fₗ (%)",
+           "mode": "lines", "line": {"width": 2, "dash": "dash", "color": "#c9a227"}}] if mb["n_caco3"] > 0 else []),
+        {"height": 520, "xaxis": {"title": "%", "range": [0, 102]}, "yaxis": {"title": "Height (m)"}})
+    rate_colors = {"R1": ("#f08a24", "R1 CO indirect red."), "R2": ("#8c8c8c", "R2 solution loss"),
+                   "R3": ("#ff5a1f", "R3 direct red. (molten FeO)"), "R4": ("#c9a227", "R4 limestone"),
+                   "R5": ("#5fa8d3", "R5 H₂ indirect red."), "R6": ("#3f6e9a", "R6 C + H₂O")}
+    rates = chart("rates", "Overall reaction rates along the height (kmol/m³ bed/h)", [
+        {"type": "scatter", "x": [round(r["rates"][k], 4) for r in sh["rows"]], "y": zs, "name": lab, "mode": "lines",
+         "line": {"width": 2.5, "color": col}} for k, (col, lab) in rate_colors.items()
+        if any(abs(r["rates"][k]) > 1e-6 for r in sh["rows"])
+    ], {"height": 520, "xaxis": {"title": "kmol / (m³ bed · h)", "type": "log"}, "yaxis": {"title": "Height (m)"}},
+        note="Log scale; Muchi's overall rates per unit bed volume.")
 
     # ------------------------------------------------------ Rist diagram
     nFe = mb["n_Fe_HM"]
@@ -196,7 +176,8 @@ def report(inp, ctx):
         "yaxis": {"title": "y = O / Fe"}, "shapes": [
             {"type": "line", "x0": 0, "x1": 2, "y0": 0, "y1": 0, "line": {"color": "#777", "width": 1}},
             {"type": "line", "x0": 1, "x1": 1, "y0": -yb - 0.3, "y1": y_top + 0.2, "line": {"color": "#777", "dash": "dot"}}]},
-        note=f"Slope μ = (C + H₂)/Fe = {R:.2f} mol/mol Fe. Top gas at x = {x_top:.3f}.")
+        note=f"Slope μ = (C + H₂)/Fe = {R:.2f} mol/mol Fe. Top gas at x = {x_top:.3f}. Built from the same "
+             "element balance as the Muchi top gas.")
 
     zone_rows = []
     for name, z0, z1, zm, Tg, Ts, s, state in _zone_rows(inp, ctx):
@@ -207,10 +188,26 @@ def report(inp, ctx):
     bosh = rows[0][3]["gas_pct"]
     hm = mb["hm"]
     ms = mb["m_slag"]
+    per_t = 1000.0 / hm
+    I = sh["integrals"]
+    ind_O = I["R1"] + I["R5"]
+    react_rows = [
+        ["R1 Fe-oxides + CO → … + CO₂", I["R1"], "kmol CO/h", I["R1"] * per_t * NM3_PER_KMOL / 1000, "O removed (indirect, CO)"],
+        ["R5 Fe-oxides + H₂ → … + H₂O", I["R5"], "kmol H₂/h", I["R5"] * per_t * NM3_PER_KMOL / 1000, "O removed (indirect, H₂)"],
+        ["R2 C + CO₂ → 2CO", I["R2"], "kmol C/h", I["R2"] * M["C"] * per_t, "kg C/tHM, solution loss"],
+        ["R3 FeO(l) + C → Fe + CO", I["R3"], "kmol C/h", I["R3"] * M["C"] * per_t, "kg C/tHM, above the tuyeres"],
+        ["R6 C + H₂O → CO + H₂", I["R6"], "kmol C/h", I["R6"] * M["C"] * per_t, "kg C/tHM"],
+        ["R4 CaCO₃ → CaO + CO₂", I["R4"], "kmol/h", I["R4"] * M["CaCO3"] * per_t, "kg CaCO₃/tHM"],
+        ["R7 CO + H₂O → CO₂ + H₂ (net)", I["R7"], "kmol/h", I["R7"] * per_t * NM3_PER_KMOL / 1000, "kNm³/tHM"],
+        ["Moisture evaporation", I["Rev"], "kmol H₂O/h", I["Rev"] * M["H2O"] * per_t, "kg H₂O/tHM"],
+        ["Residual FeO reduced below tuyeres", 3 * sh["params"]["FmH"] * (1 - sh["fs_bottom"]) - mb["n_feo_slag"],
+         "kmol O/h", (3 * sh["params"]["FmH"] * (1 - sh["fs_bottom"]) - mb["n_feo_slag"]) * M["C"] * per_t,
+         "kg C/tHM, hearth direct reduction"],
+    ]
     product_rows = [["Hot metal", ", ".join(f"{el} {mb['hm_el'][el] / hm * 100:.2f}" for el in ("Fe", "C", "Si", "Mn", "P", "S"))],
                     ["Slag", ", ".join(f"{k} {v / ms * 100:.1f}" for k, v in mb["slag"].items())],
                     ["Top gas (wet)", ", ".join(f"{k} {v:.1f}" for k, v in top.items())],
-                    ["Bosh gas", ", ".join(f"{k} {v:.1f}" for k, v in bosh.items() if v > 0.05)],
+                    ["Gas at tuyere level", ", ".join(f"{k} {v:.1f}" for k, v in bosh.items() if v > 0.05)],
                     ["Dust", ", ".join(f"{k} {v / mb['dust'] * 100:.0f}" for k, v in mb["dust_comp"].items())]]
     charge_rows = []
     for name, wet, dry, fe, comp in mb["charge_detail"]:
@@ -218,21 +215,35 @@ def report(inp, ctx):
             continue
         charge_rows.append([name] + [comp[k] / dry * 100 for k in ("Fe2O3", "FeO", "SiO2", "Al2O3", "CaO", "MgO", "other")]
                            + [(wet - dry) / wet * 100])
+    pm = sh["params"]
+    bed_rows = [["Burden volume flow F_s", pm["Fs"], "m³ bed/h"], ["Mean particle size d_p (Eq. 82)", pm["dp"] * 1000, "mm"],
+                ["Ore particles per m³ bed N", pm["N_ore"], "1/m³"], ["Coke particles per m³ bed N_c", pm["N_coke"], "1/m³"],
+                ["Hematite-equivalent flow F_mH", pm["FmH"], "kmol/h"], ["Initial fractional reduction fₛ₀", pm["fs0"], "–"],
+                ["Gas T at tuyere level (Eq. 92)", pm["T_b"] - 273.15, "°C"], ["Solver mesh nodes", sh["nodes"], "–"]]
     return {
         "kpis": [
             kpi("Top gas CO / CO₂", f"{top['CO']:.1f} / {top['CO2']:.1f}", "vol %"),
             kpi("Top gas H₂ / N₂", f"{top['H2']:.1f} / {top['N2']:.1f}", "vol %"),
-            kpi("Bosh gas CO", bosh["CO"], "vol %", 1),
+            kpi("Gas CO at tuyere level", bosh["CO"], "vol %", 1),
+            kpi("fₛ at tuyere level", sh["fs_bottom"] * 100, "%", 1, "Fractional reduction leaving the shaft"),
             kpi("Indirect reduction", (1 - mb["r_d"]) * 100, "% of FeO→Fe", 1),
-            kpi("H₂ share of indirect reduction", mb["n_H2O_red"] / mb["O_ind"] * 100 if mb["O_ind"] > 0 else 0, "%", 1),
+            kpi("H₂ share of indirect reduction", I["R5"] / ind_O * 100 if ind_O > 0 else 0, "%", 1, "∫R5 / ∫(R1+R5)"),
+            kpi("Solution loss carbon", I["R2"] * M["C"] * per_t, "kg/tHM", 0, "∫R2 (Muchi)"),
             kpi("Rist slope μ", R, "mol/mol Fe", 2),
         ],
-        "charts": [phase, gas, progress, rist],
+        "charts": [phase, gas, progress, rates, rist],
         "tables": [
             table("Composition at each zone (mid-height)",
-                  ["Zone", "Ts (°C)", "Red. degree (%)", "Fe₂O₃", "Fe₃O₄", "FeO", "Fe", "CO", "CO₂", "H₂", "N₂",
+                  ["Zone", "Ts (°C)", "fₛ (%)", "Fe₂O₃", "Fe₃O₄", "FeO", "Fe", "CO", "CO₂", "H₂", "N₂",
                    "ηCO (%)", "State"], zone_rows, 1,
                   "Iron phases in % of Fe; gas in vol % (wet)."),
+            table("Integrated reaction rates (Muchi model)", ["Reaction", "Rate", "Unit", "Per tHM", "Per-tHM unit"],
+                  react_rows, 2),
+            table("Bed parameters used by the Muchi model", ["Quantity", "Value", "Unit"], bed_rows, 3),
+            table("Validation: blast furnace (A) of Muchi (1967)",
+                  ["Quantity", "Measured", "Muchi 1967", "This model (N paper)", "This model (N burden)"],
+                  VALIDATION, 3, "Rates at local gas pressure. Muchi's own top-gas temperature comes from his "
+                                 "overall heat balance (Table 6); the measured value is from Table 1."),
             table("Products", ["Stream", "Composition (wt % / vol %)"], product_rows),
             table("Raw-material chemistry (dry basis, wt %)",
                   ["Material", "Fe₂O₃", "FeO", "SiO₂", "Al₂O₃", "CaO", "MgO", "Other", "Moisture"], charge_rows),
@@ -242,5 +253,5 @@ def report(inp, ctx):
 
 
 SECTION = Section("composition", "Chemical Composition",
-                  "Iron-oxide phases, gas composition and products at every position in the furnace.",
+                  "Iron-oxide phases, gas composition and reaction rates along the furnace (Muchi 1967 kinetics).",
                   compute, report, INPUTS, icon="flask")

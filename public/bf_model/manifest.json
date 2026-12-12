@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "files": [
     "__init__.py",
     "registry.py",
@@ -7,6 +7,8 @@
     "core/constants.py",
     "core/thermo.py",
     "core/schema.py",
+    "core/shaft.py",
+    "core/muchi.py",
     "sections/__init__.py",
     "sections/geometry.py",
     "sections/mass_balance.py",

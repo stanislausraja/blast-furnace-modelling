@@ -40,6 +40,7 @@ def schema():
 HEADLINE = [
     ("mass_balance", "Hot metal production"), ("mass_balance", "Fuel rate"),
     ("mass_balance", "Coke rate (dry)"), ("mass_balance", "Gas utilisation ηCO"),
+    ("mass_balance", "Gas utilisation ηH₂"),
     ("mass_balance", "Slag"), ("energy_balance", "RAFT"), ("energy_balance", "Heat losses"),
     ("temperature", "Predicted top gas T"), ("temperature", "Thermal reserve zone T"),
     ("mass_balance", "Direct reduction degree r_d"),
@@ -95,7 +96,11 @@ def run(user_inputs=None):
             ctx[s.id] = s.compute(inp, ctx)
             results[s.id] = s.report(inp, ctx)
         except Exception as exc:  # keep other sections alive, show the error on the page
-            errors[s.id] = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, KeyError) and exc.args and exc.args[0] in errors:
+                dep = next(x.title for x in SECTIONS if x.id == exc.args[0])
+                errors[s.id] = f"Not computed because the {dep} section failed (see that tab)."
+            else:
+                errors[s.id] = f"{type(exc).__name__}: {exc}"
             results[s.id] = {"kpis": [], "tables": [], "charts": [], "warnings": [],
                              "error": errors[s.id], "trace": traceback.format_exc()}
     overview = None

@@ -1,11 +1,20 @@
-"""Overall mass balance (steady state, element-by-element).
+"""Overall mass balance (steady state, element-by-element), coupled with the
+Muchi (1967) shaft model.
 
     m_charge (sinter + pellet + lump ore + coke + flux) + m_blast (air + O2 + PCI)
         = m_tap (hot metal + slag) + m_gas (top gas + dust)
 
-Hot-metal production is NOT an input: it follows from the iron balance.
-Top-gas composition follows from the C, O, H and N balances, with the
-hydrogen utilisation eta_H2 as the only gas-side closure parameter.
+Hot-metal production follows from the iron balance.  The top gas (amount,
+composition, temperature) is NOT closed with an assumed utilisation any more:
+it is the stockline value of the kinetic shaft model (core/muchi.py).  The
+coke rate is then the carbon that closes the C balance
+
+    coke C = top-gas C - CaCO3 C + C(hot metal) + C(dust) - PCI C
+
+i.e. the carbon burnt at the tuyeres plus what solution loss, direct
+reduction and C + H2O gasify according to the reaction kinetics.  Because the
+raceway gas (an input of the shaft model) depends weakly on the coke (its O,
+N, H and the burden volume) the two are iterated to a fixed point.
 """
 
 from ..core.constants import (M, NM3_PER_KMOL, AIR_O2, ASH_COMPOSITION, DUST_COMPOSITION,
@@ -48,9 +57,9 @@ INPUTS = [
         Field("m_sinter", "Sinter", "t/h", 295.0, 0, 1000, 1),
         Field("m_pellet", "Pellet", "t/h", 80.0, 0, 1000, 1),
         Field("m_lump", "Lump ore", "t/h", 27.5, 0, 500, 0.5),
-        Field("m_coke", "Coke (wet)", "t/h", 91.0, 1, 300, 0.5),
         Field("m_limestone", "Limestone flux", "t/h", 0.0, 0, 100, 0.5),
-    ], "Mass flows charged through the top (as received)."),
+    ], "Mass flows charged through the top (as received). The coke rate is not an input: it is "
+       "computed from the carbon balance of the Muchi shaft model."),
     Group("blast", "Blast & Tuyere Injection", [
         Field("v_air", "Cold blast air", "Nm³/h", 250000.0, 10000, 600000, 1000),
         Field("v_o2", "Oxygen enrichment", "Nm³/h", 12000.0, 0, 100000, 500),
@@ -69,8 +78,6 @@ INPUTS = [
         Field("hm_s", "Hot metal S", "wt%", 0.03, 0, 0.2, 0.005),
         Field("fe_to_slag", "Fe loss to slag (as FeO)", "% of Fe in", 0.4, 0, 5, 0.05),
         Field("dust_rate", "Top dust (flue dust + sludge)", "kg/tHM", 15.0, 0, 60, 0.5),
-        Field("eta_h2", "Hydrogen utilisation ηH₂", "%", 40.0, 0, 80, 1,
-              "Share of H₂ converted to H₂O by reducing iron oxides"),
     ], "Hot metal analysis is a target; the remainder of each element reports to slag.", True),
 ]
 
@@ -82,7 +89,7 @@ def _split_fuel(prefix, wet, inp):
     return {"wet": wet, "dry": dry, "water": wet - dry, "C": c, "H": h, "N": n, "S": s, "ash": ash, "O": o}
 
 
-def compute(inp, ctx):
+def _balance(inp, coke_wet, gas_override=None):
     warnings = []
     t = 1000.0  # t -> kg
     pool = {k: 0.0 for k in ("Fe2O3", "FeO", "SiO2", "Al2O3", "CaO", "MgO", "MnO", "P2O5", "other",
@@ -111,7 +118,7 @@ def compute(inp, ctx):
         charge_detail.append((name, wet, dry, fe, comp))
 
     # --------------------------------------------------------------- fuels
-    coke = _split_fuel("coke", inp["m_coke"] * t, inp)
+    coke = _split_fuel("coke", coke_wet, inp)
     pci = _split_fuel("pci", inp["m_pci"] * t, inp)
     for f in (coke, pci):
         for el in ("C", "H", "N", "S"):
@@ -194,15 +201,19 @@ def compute(inp, ctx):
     C_gas = C_gas_fuel + n_caco3
     O_fuel = pool["O_fuel"] / M["O"]
     H2_total = n_H2O_blast + pool["H"] / M["H"] / 2
-    n_H2O_red = inp["eta_h2"] / 100 * H2_total
-    O_COx = 2 * n_O2 + n_H2O_blast + O_fuel + O_removed - n_H2O_red + 2 * n_caco3
-    gas = {
-        "CO": 2 * C_gas - O_COx,
-        "CO2": O_COx - C_gas,
-        "H2": H2_total - n_H2O_red,
-        "H2O": n_H2O_red + pool["H2O_top"] / M["H2O"],
-        "N2": n_N2_blast + pool["N"] / M["N2"],
-    }
+    if gas_override is None:          # first guess only (eta_H2 = 40 %), replaced by the shaft model
+        n_H2O_red = 0.40 * H2_total
+        O_COx = 2 * n_O2 + n_H2O_blast + O_fuel + O_removed - n_H2O_red + 2 * n_caco3
+        gas = {
+            "CO": 2 * C_gas - O_COx,
+            "CO2": O_COx - C_gas,
+            "H2": H2_total - n_H2O_red,
+            "H2O": n_H2O_red + pool["H2O_top"] / M["H2O"],
+            "N2": n_N2_blast + pool["N"] / M["N2"],
+        }
+    else:
+        gas = dict(gas_override)
+        n_H2O_red = H2_total - gas["H2"]            # net water made by H2 (R5 - R6 + shift)
     if gas["CO2"] < 0 or gas["CO"] < 0:
         warnings.append("Oxygen/carbon ratio of the top gas is outside CO–CO₂ limits: check fuel rate "
                         "versus blast oxygen.")
@@ -245,6 +256,47 @@ def compute(inp, ctx):
     }
 
 
+def compute(inp, ctx):
+    """Fixed point: coke rate <-> Muchi shaft model."""
+    from ..core import shaft
+    from .energy_balance import raft
+    geo = ctx["geometry"]["geo"]
+    t = 1000.0
+    ore_wet = (inp["m_sinter"] + inp["m_pellet"] + inp["m_lump"]) * t
+    coke_dry_frac = 1 - inp["coke_h2o"] / 100
+    coke_wet = 0.36 * ore_wet * 0.6 / coke_dry_frac          # first guess ~ 360 kg/tHM
+    if shaft._CACHE.get("coke"):
+        coke_wet = shaft._CACHE["coke"]
+    history = []
+    res = mb = None
+    for it in range(8):
+        mb = _balance(inp, coke_wet)
+        T_raft = raft(inp, mb)[0]
+        params = shaft.build_params(inp, geo, mb, T_raft)
+        model, sol, how = shaft.solve(params)
+        res = shaft.postprocess(model, sol, geo)
+        g = res["gas_top"]
+        C_top = g["CO"] + g["CO2"]
+        C_fuel_needed = (C_top - mb["n_caco3"]) * M["C"] + mb["hm_el"]["C"] + mb["dust_comp"]["C"]
+        coke_C = C_fuel_needed - mb["pci"]["C"]
+        new = coke_C / (inp["coke_c"] / 100 * coke_dry_frac)
+        history.append((coke_wet, new, how))
+        if new <= 0:
+            raise RuntimeError("Carbon balance gives a negative coke rate: the tuyere injectants alone "
+                               "exceed the carbon demand. Reduce PCI or blast oxygen.")
+        if abs(new - coke_wet) / coke_wet < 2e-3:
+            coke_wet = new
+            break
+        coke_wet = new
+    shaft._CACHE["coke"] = coke_wet
+    mb = _balance(inp, coke_wet, gas_override=res["gas_top"])
+    mb["shaft"] = res
+    mb["T_raft"] = raft(inp, mb)[0]
+    mb["coke_iterations"] = history
+    # C balance check: tuyere C + shaft gasification + lower-zone C == fuel C to gas
+    return mb
+
+
 def _pct(d):
     s = sum(v for v in d.values())
     return {k: (v / s * 100 if s else 0) for k, v in d.items()}
@@ -273,10 +325,13 @@ def report(inp, ctx):
             in_range(r["m_slag"] * per_t, 200, 350)),
         kpi("Top gas (dry)", n_gas_dry * NM3_PER_KMOL / 1000, "kNm³/h", 1,
             f"{n_gas_dry * NM3_PER_KMOL * per_t:.0f} Nm³/tHM"),
-        kpi("Coke rate (dry)", coke_rate, "kg/tHM", 0, "", in_range(coke_rate, 280, 450)),
+        kpi("Coke rate (dry)", coke_rate, "kg/tHM", 0, f"Computed (C balance + Muchi) · {tph(r['coke']['wet']):.1f} t/h wet",
+            in_range(coke_rate, 280, 450)),
         kpi("PCI rate (dry)", pci_rate, "kg/tHM", 0),
         kpi("Fuel rate", coke_rate + pci_rate, "kg/tHM", 0, "Typical 480-530", in_range(coke_rate + pci_rate, 460, 560)),
         kpi("Gas utilisation ηCO", eta_co, "%", 1, "CO₂/(CO+CO₂), typical 45-50", in_range(eta_co, 40, 52)),
+        kpi("Gas utilisation ηH₂", r["n_H2O_red"] / r["H2_total"] * 100 if r["H2_total"] else 0, "%", 1,
+            "H₂O/(H₂+H₂O) from reduction (Muchi)"),
         kpi("Direct reduction degree r_d", r["r_d"], "", 3, "Typical 0.25-0.45", in_range(r["r_d"], 0.2, 0.48)),
         kpi("Slag basicity B2", b2, "CaO/SiO₂", 2, "Typical 1.0-1.25", in_range(b2, 0.95, 1.3)),
         kpi("Mass balance closure", closure, "%", 4, "(in − out)/in", "ok" if abs(closure) < 0.01 else "bad"),
