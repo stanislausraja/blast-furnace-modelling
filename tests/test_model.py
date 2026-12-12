@@ -143,3 +143,12 @@ def test_infeasible_case_reports_a_clear_error():
     assert "mass_balance" in out["errors"]
     assert "failed" in out["errors"]["energy_balance"]
     registry.run({})                     # the next normal run still works
+
+
+def test_presets_use_existing_inputs_and_run():
+    from bf_model.presets import PRESETS
+    defaults = registry.defaults()
+    for p in PRESETS:
+        assert set(p["values"]) <= set(defaults)
+    out = registry.run(PRESETS[1]["values"])
+    assert out["errors"] == {}

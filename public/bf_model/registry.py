@@ -10,7 +10,7 @@ The web page creates the input form and the result tab automatically.
 
 import traceback
 
-from .sections import geometry, mass_balance, energy_balance, temperature, composition
+from .sections import geometry, mass_balance, energy_balance, temperature, composition, literature
 
 SECTIONS = [
     geometry.SECTION,
@@ -18,6 +18,7 @@ SECTIONS = [
     energy_balance.SECTION,
     temperature.SECTION,
     composition.SECTION,
+    literature.SECTION,
 ]
 
 
@@ -33,7 +34,8 @@ def defaults():
 
 
 def schema():
-    return {"sections": [s.meta() for s in SECTIONS]}
+    from .presets import presets_meta
+    return {"sections": [s.meta() for s in SECTIONS], "presets": presets_meta(defaults())}
 
 
 # KPIs shown on the overview page: (section id, KPI label)

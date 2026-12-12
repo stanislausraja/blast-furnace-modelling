@@ -7,13 +7,36 @@ so the website is fully static — no server, no build step — and deploys iden
 | Section | What it computes |
 |---|---|
 | **Furnace Geometry** | Inner profile, zone heights/diameters, inner & working volume, bosh/stack angles |
-| **Mass Balance** | `m charge (sinter + pellet + lump ore + coke) + m blast (air + O₂ + PCI) = M tap (hot metal + slag) + m gas (top gas + dust)` — element by element (Fe, C, O, H, N, Si, Mn, P, S, Ca, Mg, Al); hot-metal output, slag rate & chemistry, top-gas analysis, coke/fuel rate, ηCO, degree of direct reduction r_d |
-| **Energy Balance** | Hess-law enthalpy balance (25 °C reference), heat-loss closing term, raceway adiabatic flame temperature (RAFT), bosh gas |
-| **Temperature Distribution** | 1-D counter-current gas/solid heat exchange (thermal reserve zone emerges from the reaction heats), 2-D temperature field and cohesive zone |
-| **Chemical Composition** | Iron-oxide phases (Fe₂O₃ → Fe₃O₄ → FeO → Fe), gas composition, reduction degree and molten fraction at every height; zone table, products, Rist diagram |
+| **Mass Balance** | `m charge + m blast = M tap + m gas`, element by element. Hot metal from the Fe balance; **top gas from the Muchi shaft model; coke rate computed** so that the carbon balance closes |
+| **Energy Balance** | Hess-law enthalpy balance (25 °C reference), RAFT, bosh gas; heat loss split into the shaft wall loss of the Muchi model and the rest (tuyeres, hearth) |
+| **Temperature Distribution** | **Muchi (1967) 1-D kinetic model**: gas & burden temperatures, gas pressure (Ergun), thermal reserve zone, cohesive zone; 2-D picture with an assumed radial isotherm shape |
+| **Chemical Composition** | Fractional reduction, Fe-phase split, gas composition, reaction rates R1–R6 along the height, Rist diagram, validation against Muchi's BF (A) |
+| **Literature Guide** | The 60 papers of the course reading list (1-D, 2-D, 3-D) summarised and mapped onto this model |
 
-The **Overview** tab draws the furnace from the model output (geometry, isotherms, ore/coke layers, cohesive zone,
-dripping zone, raceways, hearth liquids, tuyeres, top) — click a zone to inspect it, hover to read local temperature.
+A **raw-material preset** selector (sidebar) loads an Indonesian, specification-based burden (Krakatau-group ore/pellet
+specs, Morowali met coke, Krakatau hot-metal ranges); sources are shown with the preset.
+
+## The Muchi shaft model (`public/bf_model/core/muchi.py`)
+
+I. Muchi, *Mathematical Model of Blast Furnace*, Trans. ISIJ 7 (1967) 223–237. Steady state, plug flow, from the
+stockline to the tuyere level; 11 ODEs (T, t, f_s, f_l, moisture, coke C gasified, n_CO, n_CO₂, n_H₂, n_H₂O, p) with
+overall rates R1 (CO reduction, unreacted core), R2 (solution loss), R3 (molten wüstite + C), R4 (limestone),
+R5 (H₂ reduction), R6 (C + H₂O), R7 (shift) and charge-moisture evaporation. Boundary conditions: burden at the
+stockline (Eq. 89), raceway gas at the tuyere level at the cross-section mean temperature (Eq. 92). Solved as a
+two-point BVP with `scipy.integrate.solve_bvp` (warm start, kinetic continuation, parameter homotopy) — Muchi's
+Runge–Kutta shooting is unstable.
+
+Deviations from the paper (all documented in the code):
+* rates use the local gas pressure (Yagi & Muchi 1970) — switchable to Muchi's 1 atm basis;
+* Eq. 25 prints k₂ = 2.99·10³ exp(−80 000/Rt), which makes solution loss vanish; the pre-exponential factor is an
+  input with default 2.99·10¹⁴;
+* K₅ (H₂) for the hematite/magnetite stages is K₁/K₇ (Muchi's Eq. 52/54 is the FeO/Fe equilibrium);
+* the shift reaction is frozen below ~600 °C; R4 is capped so calcination spreads over ≥ 1 m (numerics);
+* energy equations written with species enthalpies + heats of reaction at 298 K (all reaction heat to the solid,
+  as Muchi assumed α′ = … = 1).
+
+Validation, BF (A) of the paper (`python tests/validate_muchi_bfa.py`): top gas CO/CO₂/H₂ = 24.1/18.6/3.7 % vs
+measured 23.6/18.4/4.4 % with particle numbers from the burden volume.
 
 ## Project structure
 
@@ -24,7 +47,7 @@ public/                     ← the deployed website (static)
   assets/js/app.js          ← UI: forms, tabs, KPIs, equations, charts, tables (generated from the Python schema)
   assets/js/furnace.js      ← interactive SVG furnace drawing
   assets/js/worker.js       ← Web Worker hosting Pyodide + the Python model
-  bf_model/                 ← THE MODEL (pure Python, standard library only)
+  bf_model/                 ← THE MODEL (Python + NumPy/SciPy; Pyodide loads both in the browser)
     manifest.json           ← list of .py files the browser loads
     registry.py             ← ordered list of model sections + pipeline
     core/                   ← constants, thermodynamics, schema helpers
@@ -46,7 +69,9 @@ Command line / tests:
 python run_model.py                    # default case
 python run_model.py my_inputs.json     # inputs exported from the web page (⋯ → Export inputs)
 python -m pytest -q
+python tests/validate_muchi_bfa.py     # Muchi BF (A) validation
 ```
+Command-line use needs `numpy` and `scipy` (`pip install numpy scipy pytest`).
 
 ## Deploy
 

@@ -4,7 +4,7 @@
 import { renderFurnace, CMAP_CSS } from "./furnace.js";
 
 const $ = (s, r = document) => r.querySelector(s);
-const STORAGE_KEY = "bf-sim-inputs-v1";
+const STORAGE_KEY = "bf-sim-inputs-v2";   // v2: Muchi model (coke rate is computed)
 const WIDE_CHARTS = new Set(["sankey", "waterfall"]);
 
 const state = {
@@ -97,6 +97,31 @@ const PLOT_BASE = {
 };
 
 // ------------------------------------------------------------------ inputs
+function buildPresets() {
+  const presets = state.schema.presets || [];
+  let box = $("#presets");
+  if (!presets.length) { box && box.remove(); return; }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "presets";
+    box.className = "presets";
+    $(".sidebar-head").appendChild(box);
+  }
+  box.innerHTML = `<label for="preset-select">Raw-material preset</label>
+    <select id="preset-select"><option value="">— choose a preset —</option>
+    ${presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>
+    <div class="preset-info" id="preset-info"></div>`;
+  const info = $("#preset-info");
+  $("#preset-select").addEventListener("change", (e) => {
+    const p = presets.find((x) => x.id === e.target.value);
+    if (!p) { info.innerHTML = ""; return; }
+    info.innerHTML = `<p>${esc(p.description)}</p>${p.sources.length ? `<ul>${p.sources.map((s) =>
+      `<li><a href="${esc(s[2])}" target="_blank" rel="noopener">${esc(s[0])}</a> — ${esc(s[1])}</li>`).join("")}</ul>` : ""}
+      <p class="muted">Changes chemistry only (${Object.keys(p.values).length} inputs); flows, blast and geometry are kept.</p>`;
+    applyValues({ ...state.values, ...p.values });
+  });
+}
+
 function buildInputs() {
   const host = $("#inputs");
   host.innerHTML = "";
@@ -394,6 +419,7 @@ window.addEventListener("resize", () => { if (state.tab === "overview") return; 
     try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch (_) { /* ignore */ }
     state.values = { ...state.defaults };
     for (const [k, v] of Object.entries(saved)) if (k in state.defaults) state.values[k] = v;
+    buildPresets();
     buildInputs();
     renderTabs();
     $("#btn-run").disabled = false;

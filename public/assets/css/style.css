@@ -256,3 +256,16 @@ tbody tr:hover td { background: rgba(255,255,255,0.02); }
   .layout { display: block; }
   body { background: #fff; color: #000; }
 }
+
+/* raw-material presets */
+.presets { margin-top: 10px; display: grid; gap: 6px; }
+.presets label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.presets select { width: 100%; background: var(--panel-2); color: inherit; border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 8px; font: inherit; font-size: 13px; }
+.preset-info { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.preset-info p { margin: 4px 0; }
+.preset-info ul { margin: 4px 0 4px 16px; padding: 0; }
+.preset-info a { color: var(--accent); }
+.preset-info .muted { opacity: .8; font-style: italic; }
+/* long text cells (literature guide) */
+td { vertical-align: top; }

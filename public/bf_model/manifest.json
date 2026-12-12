@@ -14,6 +14,8 @@
     "sections/mass_balance.py",
     "sections/energy_balance.py",
     "sections/temperature.py",
-    "sections/composition.py"
+    "sections/composition.py",
+    "sections/literature.py",
+    "presets.py"
   ]
 }
