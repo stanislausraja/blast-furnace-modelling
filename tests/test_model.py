@@ -152,3 +152,22 @@ def test_presets_use_existing_inputs_and_run():
         assert set(p["values"]) <= set(defaults)
     out = registry.run(PRESETS[1]["values"])
     assert out["errors"] == {}
+
+
+def test_economics_closes_and_switches_basis():
+    inp, ctx = _ctx()
+    e = ctx["economics"]
+    # revenue + credits = costs + margin (per tonne)
+    assert abs(inp["p_hm"] + e["credit_t"] - e["cost_t"] - e["margin_t"]) < 1e-9
+    assert abs(e["q_model"] - ctx["mass_balance"]["hm"] / 1000 * 24) < 1e-6
+    assert abs(e["q_cap"] - inp["prod_target"] * ctx["geometry"]["V_working"]) < 1e-6
+    inp2, ctx2 = _ctx(econ_basis=1, p_hm=300)
+    assert ctx2["economics"]["q"] == ctx2["economics"]["q_cap"]
+    assert ctx2["economics"]["profit_y"] < 0          # below break-even
+
+
+def test_every_chart_has_a_reference():
+    out = json.loads(run_json("{}"))
+    for sid, r in out["results"].items():
+        for c in r.get("charts", []):
+            assert "ref" in c, f"{sid}:{c['id']} has no reference"

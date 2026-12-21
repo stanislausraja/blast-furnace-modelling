@@ -8,10 +8,13 @@ so the website is fully static — no server, no build step — and deploys iden
 |---|---|
 | **Furnace Geometry** | Inner profile, zone heights/diameters, inner & working volume, bosh/stack angles |
 | **Mass Balance** | `m charge + m blast = M tap + m gas`, element by element. Hot metal from the Fe balance; **top gas from the Muchi shaft model; coke rate computed** so that the carbon balance closes |
-| **Energy Balance** | Hess-law enthalpy balance (25 °C reference), RAFT, bosh gas; heat loss split into the shaft wall loss of the Muchi model and the rest (tuyeres, hearth) |
+| **Energy Balance** | Hess-law enthalpy balance (25 °C reference) shown as a heat-flow Sankey diagram, RAFT, bosh gas; heat loss split into the shaft wall loss of the Muchi model and the rest (tuyeres, hearth) |
 | **Temperature Distribution** | **Muchi (1967) 1-D kinetic model**: gas & burden temperatures, gas pressure (Ergun), thermal reserve zone, cohesive zone; 2-D picture with an assumed radial isotherm shape |
 | **Chemical Composition** | Fractional reduction, Fe-phase split, gas composition, reaction rates R1–R6 along the height, Rist diagram, validation against Muchi's BF (A) |
+| **Productivity & Economics** | Output forecast `Q = productivity × V_working` from the geometry, cost per tonne from the mass-balance consumptions and user prices, margin, break-even price, daily and annual profit (USD and IDR) |
 | **Literature Guide** | The 60 papers of the course reading list (1-D, 2-D, 3-D) summarised and mapped onto this model |
+
+Every chart and balance card shows the law, equation or classic diagram it aligns with ("This model aligns with …", `core/refs.py`): conservation of mass, first law + Hess's law, Reichardt diagram, Ergun equation, Baur–Glaessner diagram, Boudouard reaction, Arrhenius law, Rist diagram and others.
 
 A **raw-material preset** selector (sidebar) loads an Indonesian, specification-based burden (Krakatau-group ore/pellet
 specs, Morowali met coke, Krakatau hot-metal ranges); sources are shown with the preset.

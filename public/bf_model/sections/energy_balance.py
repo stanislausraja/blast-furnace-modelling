@@ -124,14 +124,30 @@ def report(inp, ctx):
     rows += [["Heat losses (closing term)", GJ(e["Q_loss"]), GJ(e["Q_loss"]) * per_t, loss_pct],
              ["Total demand", GJ(e["Q_in"]), GJ(e["Q_in"]) * per_t, 100.0]]
 
-    names = [n for n, _ in e["supply"]] + [n for n, _ in e["demand"]] + ["Heat losses"]
-    vals = [GJ(v) * per_t for _, v in e["supply"]] + [-GJ(v) * per_t for _, v in e["demand"]] + [-GJ(e["Q_loss"]) * per_t]
-    waterfall = chart("waterfall", "Heat flow per tonne hot metal (GJ/tHM)", [{
-        "type": "waterfall", "orientation": "v", "x": names, "y": [round(v, 3) for v in vals],
-        "measure": ["relative"] * len(vals),
-        "increasing": {"marker": {"color": "#f08a24"}}, "decreasing": {"marker": {"color": "#5fa8d3"}},
-        "connector": {"line": {"color": "rgba(150,150,150,0.4)"}},
-    }], {"height": 460, "xaxis": {"tickangle": -35}, "yaxis": {"title": "GJ/tHM"}, "margin": {"b": 170}})
+    # ------------------------------------------------ Sankey: heat in -> furnace -> heat out
+    sup = [(n, GJ(v) * per_t) for n, v in e["supply"] if GJ(v) * per_t > 1e-4]
+    dem = [(n, GJ(v) * per_t) for n, v in e["demand"] if GJ(v) * per_t > 1e-4]
+    loss = [("Heat loss: shaft wall (Muchi)", GJ(e["Q_wall_shaft"]) * per_t),
+            ("Heat loss: tuyeres, bosh & hearth", GJ(e["Q_lower"]) * per_t)]
+    dem += [(n, v) for n, v in loss if v > 1e-4]
+    labels = [n for n, _ in sup] + ["BLAST FURNACE"] + [n for n, _ in dem]
+    hub = len(sup)
+    src = list(range(hub)) + [hub] * len(dem)
+    tgt = [hub] * len(sup) + list(range(hub + 1, hub + 1 + len(dem)))
+    val = [round(v, 3) for _, v in sup] + [round(v, 3) for _, v in dem]
+    sup_cols = ["#ff5a1f", "#f08a24", "#c9a227", "#5fa8d3", "#e8b04a", "#d9734e"]
+    node_colors = sup_cols[:len(sup)] + ["#555555"] + \
+        ["#9e9e9e" if n.startswith("Heat loss") else "#8fb3d9" for n, _ in dem]
+    link_colors = ["rgba(240,138,36,0.30)"] * len(sup) + \
+        ["rgba(158,158,158,0.35)" if n.startswith("Heat loss") else "rgba(95,168,211,0.28)" for n, _ in dem]
+    flow = chart("energy_sankey", "Heat flow per tonne hot metal (GJ/tHM)", [{
+        "type": "sankey", "arrangement": "snap",
+        "node": {"label": labels, "pad": 14, "thickness": 18, "color": node_colors},
+        "link": {"source": src, "target": tgt, "value": val, "color": link_colors},
+        "valueformat": ".3f", "valuesuffix": " GJ/tHM",
+    }], {"height": 520},
+        note=f"Left: heat supplied ({GJ(e['Q_in']) * per_t:.2f} GJ/tHM). Right: where it is used, "
+             f"including the losses that close the balance. Band width ∝ GJ/tHM.")
     donut = chart("demand", "Where the heat goes", [{
         "type": "pie", "hole": 0.55,
         "labels": [n for n, _ in e["demand"]] + ["Heat losses"],
@@ -166,7 +182,7 @@ def report(inp, ctx):
             ],
             "lhs_total": GJ(e["Q_in"]) * per_t, "rhs_total": GJ(e["Q_used"] + e["Q_loss"]) * per_t,
         }],
-        "charts": [waterfall, donut],
+        "charts": [flow, donut],
         "tables": [
             table("Enthalpy balance (reference 25 °C)", ["Item", "GJ/h", "GJ/tHM", "% of supply"], rows, 3),
             table("Raceway (bosh) gas", ["Species", "vol %", "Nm³/tHM"],
