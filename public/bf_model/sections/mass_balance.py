@@ -421,7 +421,7 @@ def report(inp, ctx):
     return {
         "kpis": kpis,
         "equations": equations,
-        "charts": [sankey, gas_chart, slag_chart],
+        "charts": [sankey, slag_chart, gas_chart],
         "tables": [
             table("Inputs", ["Stream", "t/h", "kg/tHM", "% of total"], rows_in),
             table("Outputs", ["Stream", "t/h", "kg/tHM", "% of input"], rows_out),

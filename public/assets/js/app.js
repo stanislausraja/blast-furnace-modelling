@@ -258,16 +258,6 @@ function kpiHTML(k) {
     ${k.hint ? `<div class="h">${esc(k.hint)}</div>` : ""}</div>`;
 }
 
-function refHTML(ref) {
-  if (!ref) return "";
-  return `<div class="ref">
-    <div class="ref-tag">This model aligns with</div>
-    <div class="ref-name">${esc(ref.name)}</div>
-    ${ref.eq ? `<div class="ref-eq">${esc(ref.eq)}</div>` : ""}
-    ${ref.aligns ? `<div class="ref-txt">${esc(ref.aligns)}</div>` : ""}
-    ${ref.source ? `<div class="ref-src">Source: ${esc(ref.source)}</div>` : ""}</div>`;
-}
-
 function equationHTML(eq) {
   let html = `<div class="card equation"><h3>${esc(eq.title)}</h3><div class="eq-row">`;
   let prevOut = false;
@@ -282,7 +272,7 @@ function equationHTML(eq) {
   });
   const diff = eq.lhs_total ? (eq.lhs_total - eq.rhs_total) / eq.lhs_total * 100 : 0;
   html += `</div><div class="eq-check">Left side <b>${fmt(eq.lhs_total)}</b> ${esc(eq.unit)} · Right side <b>${fmt(eq.rhs_total)}</b> ${esc(eq.unit)} ·
-    closure <b class="${Math.abs(diff) < 0.01 ? "ok" : ""}">${diff.toFixed(4)} %</b></div>${refHTML(eq.ref)}</div>`;
+    closure <b class="${Math.abs(diff) < 0.01 ? "ok" : ""}">${diff.toFixed(4)} %</b></div></div>`;
   return html;
 }
 
@@ -311,25 +301,30 @@ function renderSection(view, sec, r) {
     <div class="charts"></div>
     <div class="tables">${(r.tables || []).map(tableHTML).join("")}</div>`;
   const ch = $(".charts", view);
-  for (const c of r.charts || []) {
+  const drawChart = (c, ref) => {
     const card = document.createElement("div");
-    card.className = "card" + (WIDE_CHARTS.has(c.id) ? " wide" : "");
-    card.innerHTML = `<h3>${esc(c.title)}</h3>`;
-    const key = `${sec.id}:${c.id}`;
+    card.className = "card" + (WIDE_CHARTS.has(c.id) ? " wide" : "") + (ref ? " refcard" : "");
+    card.innerHTML = ref ? `<div class="ref-tag">Reference chart</div><h3>${esc(c.title.replace(/^Reference:\s*/, ""))}</h3>`
+                         : `<h3>${esc(c.title)}</h3>`;
+    const key = `${sec.id}:${ref ? "ref:" : ""}${c.id}`;
     let div = chartDivs.get(key);
     if (!div) { div = document.createElement("div"); div.className = "plot"; chartDivs.set(key, div); }
     card.appendChild(div);
     if (c.note) card.insertAdjacentHTML("beforeend", `<div class="note">${esc(c.note)}</div>`);
-    if (c.ref) card.insertAdjacentHTML("beforeend", refHTML(c.ref));
     ch.appendChild(card);
     const layout = mergeDeep(PLOT_BASE, c.layout);
     if (c.data.some((d) => d.type === "pie" || d.type === "sankey")) { layout.margin = { l: 10, r: 10, t: 10, b: 10 }; }
+    if (c.data.some((d) => d.type === "scatterternary")) { layout.margin = { l: 50, r: 50, t: 30, b: 40 }; }
     layout.autosize = true;
-    div.style.height = `${layout.height || 420}px`;   // reserve the figure height so notes/refs below never overlap it
+    div.style.height = `${layout.height || 420}px`;   // reserve the figure height so notes below never overlap it
     if (window.Plotly) {
       Plotly.react(div, c.data, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] })
         .then(() => requestAnimationFrame(() => div.isConnected && Plotly.Plots.resize(div)));
     }
+  };
+  for (const c of r.charts || []) {
+    drawChart(c, false);
+    if (c.ref_chart) drawChart(c.ref_chart, true);
   }
   if (!(r.charts || []).length) ch.remove();
   view.querySelectorAll("[data-csv]").forEach((b) => b.addEventListener("click", () => {

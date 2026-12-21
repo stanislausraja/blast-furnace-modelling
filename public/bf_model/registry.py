@@ -10,8 +10,8 @@ The web page creates the input form and the result tab automatically.
 
 import traceback
 
-from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics, literature
-from .core.refs import REFS
+from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics
+from .core import refcharts
 
 SECTIONS = [
     geometry.SECTION,
@@ -20,7 +20,6 @@ SECTIONS = [
     temperature.SECTION,
     composition.SECTION,
     economics.SECTION,
-    literature.SECTION,
 ]
 
 
@@ -89,16 +88,6 @@ def _overview(inp, ctx):
     return payload
 
 
-def _attach_refs(res):
-    """Add the law / diagram each chart and balance card aligns with (see core/refs.py)."""
-    for c in res.get("charts", []):
-        if c.get("id") in REFS:
-            c["ref"] = REFS[c["id"]]
-    for eq in res.get("equations", []):
-        if eq.get("title") in REFS:
-            eq["ref"] = REFS[eq["title"]]
-
-
 def run(user_inputs=None):
     """Run every section in order. Returns a JSON-serialisable dict."""
     inp = defaults()
@@ -110,7 +99,7 @@ def run(user_inputs=None):
         try:
             ctx[s.id] = s.compute(inp, ctx)
             results[s.id] = s.report(inp, ctx)
-            _attach_refs(results[s.id])
+            refcharts.attach(s.id, results[s.id], inp, ctx)
         except Exception as exc:  # keep other sections alive, show the error on the page
             if isinstance(exc, KeyError) and exc.args and exc.args[0] in errors:
                 dep = next(x.title for x in SECTIONS if x.id == exc.args[0])

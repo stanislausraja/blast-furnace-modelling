@@ -131,26 +131,29 @@ def report(inp, ctx):
     }]
 
     # ---------------------------------------------------------- money-flow Sankey (USD/tHM)
-    ins = [("Hot metal sales", inp["p_hm"])] + [(n, v) for n, v in e["credits"] if v > 1e-3]
-    outs = [(n, v) for n, v in e["costs"] if v > 1e-3]
+    # left: what one tonne costs (+ the margin that is left); right: the income opportunities
+    left = [(n, v) for n, v in e["costs"] if v > 1e-3]
+    right = [("Hot metal sales", inp["p_hm"])] + [(n, v) for n, v in e["credits"] if v > 1e-3]
     if e["margin_t"] >= 0:
-        outs.append(("Profit", e["margin_t"]))
+        left.append(("Profit (margin)", e["margin_t"]))
     else:
-        ins.append(("Loss (cost not covered)", -e["margin_t"]))
-    labels = [n for n, _ in ins] + ["PER TONNE HOT METAL"] + [n for n, _ in outs]
-    hub = len(ins)
-    money = chart("econ_flow", "Money flow per tonne hot metal (USD/tHM)", [{
+        right.append(("Loss (cost not covered)", -e["margin_t"]))
+    labels = [n for n, _ in left] + ["ONE TONNE HOT METAL"] + [n for n, _ in right]
+    hub = len(left)
+    money = chart("econ_flow", "Money flow per tonne hot metal (USD/tHM): costs → revenue", [{
         "type": "sankey", "arrangement": "snap",
         "node": {"label": labels, "pad": 14, "thickness": 18,
-                 "color": ["#c9a227" if not n.startswith("Loss") else "#c0392b" for n, _ in ins] + ["#555555"]
-                 + ["#2e9e5b" if n == "Profit" else "#8fb3d9" for n, _ in outs]},
-        "link": {"source": list(range(hub)) + [hub] * len(outs),
-                 "target": [hub] * len(ins) + list(range(hub + 1, hub + 1 + len(outs))),
-                 "value": [round(v, 2) for _, v in ins] + [round(v, 2) for _, v in outs],
-                 "color": ["rgba(201,162,39,0.30)"] * len(ins)
-                 + ["rgba(46,158,91,0.40)" if n == "Profit" else "rgba(95,168,211,0.28)" for n, _ in outs]},
+                 "color": ["#2e9e5b" if n.startswith("Profit") else "#8fb3d9" for n, _ in left] + ["#555555"]
+                 + ["#c0392b" if n.startswith("Loss") else "#c9a227" for n, _ in right]},
+        "link": {"source": list(range(hub)) + [hub] * len(right),
+                 "target": [hub] * len(left) + list(range(hub + 1, hub + 1 + len(right))),
+                 "value": [round(v, 2) for _, v in left] + [round(v, 2) for _, v in right],
+                 "color": ["rgba(46,158,91,0.40)" if n.startswith("Profit") else "rgba(95,168,211,0.28)"
+                           for n, _ in left] + ["rgba(201,162,39,0.30)"] * len(right)},
         "valueformat": ".1f", "valuesuffix": " USD/tHM",
-    }], {"height": 480}, note="Left: income per tonne. Right: where it goes. Consumptions come from the mass balance.")
+    }], {"height": 480},
+        note="Left: cost items per tonne (from the mass-balance consumptions) plus the margin left over. "
+             "Right: income opportunities per tonne (hot-metal sales, slag and top-gas credits).")
 
     # ---------------------------------------------------------- sensitivity to HM price
     lo, hi = max(0.0, min(e["breakeven"], inp["p_hm"]) * 0.7), max(e["breakeven"], inp["p_hm"]) * 1.3

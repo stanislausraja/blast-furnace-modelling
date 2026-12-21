@@ -166,8 +166,22 @@ def test_economics_closes_and_switches_basis():
     assert ctx2["economics"]["profit_y"] < 0          # below break-even
 
 
-def test_every_chart_has_a_reference():
+def test_reference_charts_next_to_model_charts():
     out = json.loads(run_json("{}"))
-    for sid, r in out["results"].items():
-        for c in r.get("charts", []):
-            assert "ref" in c, f"{sid}:{c['id']} has no reference"
+    want = {"mass_balance": {"slag"}, "temperature": {"axial", "pressure"},
+            "composition": {"fe_phase", "gas_profile", "progress", "rates", "rist"}}
+    for sid, ids in want.items():
+        charts = {c["id"]: c for c in out["results"][sid]["charts"]}
+        for cid in ids:
+            ref = charts[cid].get("ref_chart")
+            assert ref and ref["id"] != "ref_error" and ref["data"], f"{sid}:{cid} reference missing"
+    assert "literature" not in out["results"]
+
+
+def test_ergun_reference_point_lies_on_curve():
+    out = json.loads(run_json("{}"))
+    ref = next(c for c in out["results"]["temperature"]["charts"] if c["id"] == "pressure")["ref_chart"]
+    curve, point = ref["data"][0], ref["data"][2]
+    import numpy as np
+    y_curve = np.interp(point["x"][0], curve["x"], curve["y"])
+    assert abs(y_curve - point["y"][0]) / y_curve < 0.15

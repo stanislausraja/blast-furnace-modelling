@@ -12,9 +12,8 @@ so the website is fully static — no server, no build step — and deploys iden
 | **Temperature Distribution** | **Muchi (1967) 1-D kinetic model**: gas & burden temperatures, gas pressure (Ergun), thermal reserve zone, cohesive zone; 2-D picture with an assumed radial isotherm shape |
 | **Chemical Composition** | Fractional reduction, Fe-phase split, gas composition, reaction rates R1–R6 along the height, Rist diagram, validation against Muchi's BF (A) |
 | **Productivity & Economics** | Output forecast `Q = productivity × V_working` from the geometry, cost per tonne from the mass-balance consumptions and user prices, margin, break-even price, daily and annual profit (USD and IDR) |
-| **Literature Guide** | The 60 papers of the course reading list (1-D, 2-D, 3-D) summarised and mapped onto this model |
 
-Every chart and balance card shows the law, equation or classic diagram it aligns with ("This model aligns with …", `core/refs.py`): conservation of mass, first law + Hess's law, Reichardt diagram, Ergun equation, Baur–Glaessner diagram, Boudouard reaction, Arrhenius law, Rist diagram and others.
+Next to the model charts the page draws **reference charts** (`core/refcharts.py`), each the classic diagram computed from its own equations with this model's result overlaid: Baur–Glaessner diagram, Boudouard equilibrium, Reichardt diagram, Ergun equation, Arrhenius plot, unreacted-core model, ideal Rist line through W, and the CaO–SiO₂–Al₂O₃ slag ternary.
 
 A **raw-material preset** selector (sidebar) loads an Indonesian, specification-based burden (Krakatau-group ore/pellet
 specs, Morowali met coke, Krakatau hot-metal ranges); sources are shown with the preset.
