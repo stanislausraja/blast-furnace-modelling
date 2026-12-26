@@ -63,7 +63,7 @@ def test_element_balances_close():
     O_in = (2 * mb["n_O2"] + mb["n_H2O_blast"] + mb["pool"]["O_fuel"] / M["O"] + mb["O_removed"]
             + 2 * mb["n_caco3"] + mb["n_H2O_charge"])
     O_out = g["CO"] + 2 * g["CO2"] + g["H2O"]
-    assert O_in == pytest.approx(O_out, rel=1e-4)
+    assert O_in == pytest.approx(O_out, rel=5e-4)          # 2-D iteration tolerance
     # iron
     assert mb["fe_in"] == pytest.approx(mb["hm_el"]["Fe"] + mb["fe_slag"] + mb["fe_dust"], rel=1e-9)
 

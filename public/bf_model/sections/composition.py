@@ -38,12 +38,12 @@ INPUTS = [
 # (tests/validate_bfa_2d.py: whole site model, BF (A) inputs, uniform radial burden)
 VALIDATION = [
     # quantity, measured, Muchi 1967 (1-D), previous 1-D implementation, this 2-D model
-    ["Top gas CO (vol %, dry)", 23.6, 23.9, 22.9, 25.4],
-    ["Top gas CO₂ (vol %, dry)", 18.4, 18.4, 19.4, 17.4],
+    ["Top gas CO (vol %, dry)", 23.6, 23.9, 22.9, 25.7],
+    ["Top gas CO₂ (vol %, dry)", 18.4, 18.4, 19.4, 17.2],
     ["Top gas H₂ (vol %, dry)", 4.4, 5.6, 4.7, 4.1],
-    ["Top gas volume (10⁵ Nm³/h)", "–", 2.689, 2.656, 2.695],
-    ["Top gas temperature (K)", 482, 572, 622, 651],
-    ["Fractional reduction at tuyere level", "–", "≈1", 0.986, 0.965],
+    ["Top gas volume (10⁵ Nm³/h)", "–", 2.689, 2.656, 2.699],
+    ["Top gas temperature (K)", 482, 572, 622, 663],
+    ["Fractional reduction at tuyere level", "–", "≈1", 0.986, 0.964],
     ["Shaft pressure drop (atm)", 1.48, "–", 0.85, 0.82],
 ]
 

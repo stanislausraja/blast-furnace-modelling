@@ -11,6 +11,7 @@
     "core/muchi.py",
     "core/model2d.py",
     "core/fields2d.py",
+    "core/warm2d.py",
     "core/refcharts.py",
     "sections/__init__.py",
     "sections/geometry.py",

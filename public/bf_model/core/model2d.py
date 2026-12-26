@@ -50,7 +50,7 @@ KCAL = 4.1868
 class Furnace2D:
     """Grid, burden distribution and the solver state.  p: see shaft.build_params."""
 
-    def __init__(self, p, geo, nr=12, nz=56):
+    def __init__(self, p, geo, nr=10, nz=44):
         self.p = dict(p)
         q = self.p
         for k, v in dict(k_shift=1.0e3, k_evap=25.0, kin=1.0, use_P=True, k20=2.99e14, T_shift=873.0,
@@ -237,6 +237,7 @@ class Furnace2D:
         st["up"], st["dn"] = up, dn
         st["phi"] = np.abs(F) / np.maximum(out[up], 1e-30)
         st["phi_top"] = np.maximum(Ftop, 0.0) / np.maximum(out[self.top], 1e-30)
+        st["Tm"] = sps.csr_matrix((st["phi"], (dn, up)), shape=(N, N))
         st["dPdz_mult"] = mult
 
     # ------------------------------------------------------------------ kinetics
@@ -373,9 +374,10 @@ class Furnace2D:
         return nb[:, None] * self.q_bot[None, :], p["nN2"] * self.q_bot
 
     def _transport_matrix(self, st):
-        """T such that inflow_to_c = sum_u T[c, u] * outflow_u (cell -> cell)."""
-        N = self.N
-        return sps.csr_matrix((st["phi"], (st["dn"], st["up"])), shape=(N, N))
+        """T such that inflow_to_c = sum_u T[c, u] * outflow_u (cell -> cell); built in flow()."""
+        if "Tm" not in st:
+            st["Tm"] = sps.csr_matrix((st["phi"], (st["dn"], st["up"])), shape=(self.N, self.N))
+        return st["Tm"]
 
     def species(self, st, kc):
         N = self.N
@@ -389,7 +391,8 @@ class Furnace2D:
         n2 = np.zeros(N)
         rhs2 = np.zeros(N)
         rhs2[self.bot] = n2b
-        n2 = spsolve((I - Tm).tocsc(), rhs2)
+        n2 = spsolve((I - Tm).tocsc(), rhs2) if st.get("n2_for") is not Tm else st["nN2"]
+        st["n2_for"] = Tm
         # coefficients d(gen_i)/d(n_k) = V * c_ik / O  (gen in kmol/h)
         c = np.zeros((4, 4, N))
         e1 = kc["a1"] / (1 + kc["K1"])
@@ -410,16 +413,21 @@ class Furnace2D:
                 c[i, kk] += sgn7[i] * dR7[kk]
         expl = np.array([kc["R3"] + sgn7[0] * R7c, kc["R4"] + sgn7[1] * R7c,
                          sgn7[2] * R7c, kc["Rev"] + sgn7[3] * R7c])
-        Ld = self._radial_dispersion(st, per_mole=True) @ sps.diags(1.0 / O)
-        blocks = []
+        Ld = (self._radial_dispersion(st, per_mole=True) @ sps.diags(1.0 / O)).tocoo()
+        Tc = Tm.tocoo()
+        cells = np.arange(N)
+        rows, cols, vals = [], [], []
         for i in range(4):
-            row = []
+            off = i * N
+            rows += [cells + off, Tc.row + off, Ld.row + off]
+            cols += [cells + off, Tc.col + off, Ld.col + off]
+            vals += [np.ones(N), -Tc.data, Ld.data]
             for kk in range(4):
-                Dg = sps.diags(V * c[i, kk] / O)
-                blk = (I - Tm - Dg + Ld) if i == kk else -Dg
-                row.append(blk)
-            blocks.append(row)
-        Amat = sps.bmat(blocks, format="csc")
+                rows.append(cells + off)
+                cols.append(cells + kk * N)
+                vals.append(-V * c[i, kk] / O)
+        Amat = sps.csc_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                              shape=(4 * N, 4 * N))
         rhs = (V * expl).copy()
         rhs[:, self.bot] += nb
         n = spsolve(Amat, rhs.ravel()).reshape(4, N)
@@ -558,7 +566,7 @@ class Furnace2D:
         return out
 
     # ------------------------------------------------------------------ driver
-    def solve(self, st=None, max_it=220, tol_T=0.5, tol_f=2e-4, verbose=False, ramp_its=30):
+    def solve(self, st=None, max_it=220, tol_T=1.5, tol_f=1e-3, verbose=False, ramp_its=30):
         cold = st is None
         st = st or self.initial_state()
         st.setdefault("Sm", np.zeros(self.N))
@@ -572,11 +580,10 @@ class Furnace2D:
             x0 = self._pack(st)
             st["ramp"] = min(1.0, 0.1 + 0.9 * it / ramp_its) if cold else 1.0
             beta = max(0.3, 3.0 * (1 - it / 40)) if cold else 0.5
-            for _ in range(2):                                      # species with refreshed mole fractions
-                kc = self.kinetics(st)
-                n, n2 = self.species(st, kc)
-                st["n"] = 0.5 * st["n"] + 0.5 * n
-                st["nN2"] = n2
+            kc = self.kinetics(st)
+            n, n2 = self.species(st, kc)
+            st["n"] = 0.4 * st["n"] + 0.6 * n
+            st["nN2"] = n2
             kc = self.kinetics(st)
             R = self._relax_rates(st, self.rates(st, kc))
             fs, fl, fw, xc = self.solids(st, R)

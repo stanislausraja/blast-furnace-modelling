@@ -105,6 +105,14 @@ def solve(p, geo):
     """Solve the 2-D model, warm-started from the last converged state of the same grid."""
     model = Furnace2D(p, geo)
     last = _CACHE.get("last")
+    if last is None:                                   # first run in this browser: bundled default solution
+        try:
+            from .warm2d import load
+            ws = load()
+            if ws is not None and ws["T"].size == model.N:
+                last = {"st": ws, "N": model.N}
+        except Exception:                              # a missing/corrupt warm start must never break the run
+            last = None
     st, how = None, "cold"
     if last is not None and last["N"] == model.N:
         st = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in last["st"].items()}

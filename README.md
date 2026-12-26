@@ -21,7 +21,7 @@ specs, Morowali met coke, Krakatau hot-metal ranges); sources are shown with the
 ## The 2-D shaft model (`public/bf_model/core/model2d.py`)
 
 Steady, axisymmetric (r, z) model of the furnace from the tuyere level to the stockline on a body-fitted grid
-(ξ = r/R(z), 12 equal-area rings × 56 rows). Finite volumes, upwind:
+(ξ = r/R(z), 10 equal-area rings × 44 rows). Finite volumes, upwind:
 
 * **gas flow** — vectorial Ergun equation −∇p = (a + b|G|)G with ∇·G = mass released by the reactions, solved as a
   nonlinear pressure equation; gas enters from the raceway ring at the tuyere level, leaves at the top pressure;
