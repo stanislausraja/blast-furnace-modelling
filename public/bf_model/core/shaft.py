@@ -1,11 +1,12 @@
-"""Coupling between the overall balances and the Muchi (1967) shaft model.
+"""Coupling between the overall balances and the 2-D (r, z) shaft model.
 
-Builds the parameters of `core.muchi.MuchiModel` from the furnace geometry,
-the burden / blast inputs and the element balance, solves the two-point
-boundary-value problem and post-processes the profiles.
+Builds the parameters of `core.model2d.Furnace2D` from the furnace geometry,
+the burden / blast inputs and the element balance, solves the 2-D fields and
+post-processes them: cross-section averages (used by the mass and energy
+balances, exactly as the 1-D profiles were) plus the full 2-D fields.
 
-Conventions: Muchi's z runs DOWN from the stockline (m); the rest of the site
-uses height above the hearth floor, so profiles are converted on output.
+The kinetics are those of Muchi (1967), core/muchi.py; the 1-D boundary-value
+model in that file is no longer used by the site.
 """
 
 import math
@@ -13,7 +14,7 @@ import math
 import numpy as np
 
 from .constants import M
-from .muchi import MuchiModel, solve_warm, sig, NEG_DH1, NEG_DH5, stage_heat
+from .model2d import Furnace2D, SP
 
 KCAL = 4.1868          # kJ per kcal
 
@@ -91,99 +92,127 @@ def build_params(inp, geo, mb, T_raft_C):
         T_ore_melt=inp["t_melt"] + 273.15 + 20.0,
         cz_mult=inp["cz_mult"], kin=inp["kin_mult"], k20=inp["k2_pre"] * 1e14, use_P=bool(inp["rate_basis_p"] >= 0.5),
         burden_vol=vol,
+        # 2-D model: burden distribution, raceway, radial dispersion
+        V_ore=V_ore + vol["limestone"],
+        Ms0_ore=mb["m_ore"] + mb["lime"], Ms0_coke=mb["coke"]["wet"],
+        m_ore_frac=(mb["m_ore"] + mb["lime"]) / (mb["m_ore"] + mb["lime"] + mb["coke"]["wet"]),
+        center_coke=inp["center_coke"], wall_ore=inp["wall_ore"], descent_wall=inp["descent_wall"],
+        l_race=inp["l_race"], Pe_r=inp["pe_r"],
     )
 
 
-def _blend(p0, p1, lam):
-    """Parameter set a fraction `lam` of the way from p0 to p1 (numbers and
-    equal-length lists are interpolated, everything else is taken from p1)."""
-    out = dict(p1)
-    for k, v1 in p1.items():
-        v0 = p0.get(k)
-        if isinstance(v1, bool) or isinstance(v0, bool):
-            continue
-        if isinstance(v1, (int, float)) and isinstance(v0, (int, float)):
-            out[k] = v0 + lam * (v1 - v0)
-        elif isinstance(v1, list) and isinstance(v0, list) and len(v0) == len(v1):
-            out[k] = [a + lam * (b - a) for a, b in zip(v0, v1)]
-    return out
-
-
-def solve(p):
-    """Solve the shaft model.  Strategy: warm start from the last converged run;
-    if that fails, parameter homotopy from the last converged parameter set to
-    the new one; finally continuation in the kinetics from scratch."""
+def solve(p, geo):
+    """Solve the 2-D model, warm-started from the last converged state of the same grid."""
+    model = Furnace2D(p, geo)
     last = _CACHE.get("last")
-    model = MuchiModel(p)
-    sol, how = solve_warm(model, last)
-    if sol.status != 0 and last is not None and "p" in last:
-        cache = last
-        for lam in (0.2, 0.4, 0.6, 0.8, 1.0):
-            m = MuchiModel(_blend(last["p"], p, lam))
-            s, _ = solve_warm(m, cache)
-            if s.status != 0:
-                break
-            cache = {"sol": s.sol, "H": m.p["H"], "p": m.p}
-            model, sol, how = m, s, "homotopy"
-    if sol.status != 0:
+    st, how = None, "cold"
+    if last is not None and last["N"] == model.N:
+        st = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in last["st"].items()}
+        st.pop("R_relax", None)
+        st = model.solve(st=st, max_it=160)
+        how = "warm"
+        if not st["converged"] and st["hist"][-1][0] > 5.0:
+            st = None
+    if st is None:
+        st = model.solve(max_it=260)
+        how = "cold"
+    dT, dt, dfs = st["hist"][-1]
+    if not st["converged"] and (dT > 10.0 or dt > 10.0 or dfs > 0.01):
         _CACHE.pop("last", None)
-        raise RuntimeError(f"Muchi shaft model did not converge ({sol.message}). The operating point may be "
-                           "outside what the model can represent (e.g. far too much blast for the burden). "
-                           "Try a smaller change of the inputs, or reset to defaults.")
-    _CACHE["last"] = {"sol": sol.sol, "H": p["H"], "p": dict(model.p)}
-    return model, sol, how
+        raise RuntimeError("The 2-D shaft model did not converge. The operating point may be outside what the "
+                           "model can represent (e.g. far too much blast for the burden). Try a smaller change "
+                           "of the inputs, or reset to defaults.")
+    # physical sanity: a converged but meaningless state (e.g. far too much blast for the burden)
+    top = model.top
+    g = (st["n"][:, top] * st["phi_top"]).sum(1)
+    flow = (st["n"][:, top].sum(0) + st["nN2"][top]) * st["phi_top"]
+    T_top = float(np.sum(flow * st["T"][top]) / np.sum(flow)) - 273.15
+    eta = g[1] / max(g[0] + g[1], 1e-9)
+    if T_top > 800.0 or eta < 0.05:
+        _CACHE.pop("last", None)
+        raise RuntimeError(f"The 2-D shaft model gives a top gas at {T_top:.0f} °C with a gas utilisation of "
+                           f"{eta * 100:.0f} %: the blast is far too large for this burden (the gas cannot be "
+                           "cooled or used by so little ore). Increase the ore charge or reduce the blast.")
+    _CACHE["last"] = {"st": st, "N": model.N}
+    return model, st, how
 
 
-def postprocess(model, sol, geo, n_out=121):
-    """Profiles on a uniform grid + integrals of every reaction rate."""
-    p = model.p
-    H = p["H"]
-    # integrals on the solver mesh (fine where the solution is steep)
-    zm = sol.x
-    ym = sol.y
-    r = model.rates(zm, ym)
-    A = r["A"]
-    integ = {}
-    for k in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "Rev"):
-        integ[k] = float(_trap(A * r[k], zm))       # kmol/h
-    D = model.D(zm)
-    Q_wall = float(_trap(np.pi * D * p["U"] * (ym[0] - p["Tw"]), zm)) * KCAL   # kJ/h
-
-    z = np.linspace(0.0, H, n_out)
-    y = sol.sol(z)
-    rr = model.rates(z, y)
-    nN2 = p["nN2"]
-    ntot = y[6] + y[7] + y[8] + y[9] + nN2
+def postprocess(model, st, geo, n_out=None):
+    """Cross-section averages per grid row (bottom first) + 2-D fields + integrals."""
+    m, p = model, model.p
+    nr, nz, N = m.nr, m.nz, m.N
+    R = m.rates(st)
+    V = m.V
+    integ = {k: float(np.sum(V * R[k])) for k in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "Rev")}
+    n, n2 = st["n"], st["nN2"]
+    O = n.sum(0) + n2
+    # gas crossing the plane above each row = what each cell sends to the cell above (or to the top)
+    up_share = np.zeros(N)
+    F, ax = st["F"], m.f_axial
+    out = np.zeros(N)
+    upc = np.where(F >= 0, m.fa, m.fb)
+    np.add.at(out, upc, np.abs(F))
+    out[m.top] += np.maximum(st["Ftop"], 0)
+    sel = ax & (F > 0)
+    np.add.at(up_share, m.fa[sel], F[sel] / np.maximum(out[m.fa[sel]], 1e-30))
+    up_share[m.top] = st["phi_top"]
+    Ms = m.solid_mass(st["fs"], st["fl"], st["fw"], st["xc"])
+    T, t = st["T"], st["t"]
     rows = []
-    for i in range(n_out):
+    for k in range(nz):
+        c = slice(k * nr, (k + 1) * nr)
+        w = up_share[c]
+        gk = {s_: float(np.sum(n[i, c] * w)) for i, s_ in enumerate(SP)}
+        gk["N2"] = float(np.sum(n2[c] * w))
+        tot = sum(gk.values())
+        flow = O[c] * w
+        Tg = float(np.sum(flow * T[c]) / max(np.sum(flow), 1e-9)) - 273.15
+        Ts = float(np.sum(Ms[c] * t[c]) / np.sum(Ms[c])) - 273.15
+        fw_ = m.FmH_t / max(np.sum(m.FmH_t), 1e-9)
+        Vk = V[c]
         rows.append({
-            "z": float(geo.z_stockline - z[i]),            # height above hearth floor
-            "depth": float(z[i]),
-            "Tg": float(y[0, i] - 273.15), "Ts": float(y[1, i] - 273.15),
-            "fs": float(min(max(y[2, i], 0.0), 1.0)), "fl": float(min(max(y[3, i], 0.0), 1.0)),
-            "fw": float(min(max(y[4, i], 0.0), 1.0)),
-            "gas": {"CO": float(y[6, i]), "CO2": float(max(y[7, i], 0.0)), "H2": float(y[8, i]),
-                    "H2O": float(max(y[9, i], 0.0)), "N2": float(nN2)},
-            "gas_pct": {"CO": float(y[6, i] / ntot[i] * 100), "CO2": float(max(y[7, i], 0) / ntot[i] * 100),
-                        "H2": float(y[8, i] / ntot[i] * 100), "H2O": float(max(y[9, i], 0) / ntot[i] * 100),
-                        "N2": float(nN2 / ntot[i] * 100)},
-            "P": float(y[10, i]),
-            "rates": {k: float(rr[k][i]) for k in ("R1", "R2", "R3", "R4", "R5", "R6", "Rev")},
+            "z": float(m.zc[k]), "depth": float(m.zf[-1] - m.zc[k]),
+            "Tg": Tg, "Ts": Ts,
+            "fs": float(np.sum(fw_ * st["fs"][c])), "fl": float(np.sum(fw_ * st["fl"][c])),
+            "fw": float(np.mean(st["fw"][c])),
+            "gas": gk, "gas_pct": {s_: v / tot * 100 for s_, v in gk.items()},
+            "P": float(np.sum(Vk * st["P"][c]) / np.sum(Vk)),
+            "rates": {kk: float(np.sum(Vk * R[kk][c]) / np.sum(Vk)) for kk in ("R1", "R2", "R3", "R4", "R5", "R6", "Rev")},
         })
-    rows.reverse()                                       # bottom (tuyere) first, like the old profile
-    top, bot = sol.y[:, 0], sol.y[:, -1]
-    gas_top = {"CO": float(top[6]), "CO2": float(max(top[7], 0.0)), "H2": float(top[8]),
-               "H2O": float(max(top[9], 0.0)), "N2": float(nN2)}
+    top, bot = m.top, m.bot
+    wt = st["phi_top"]
+    gas_top = {s_: float(np.sum(n[i, top] * wt)) for i, s_ in enumerate(SP)}
+    gas_top["N2"] = float(np.sum(n2[top] * wt))
+    ft = O[top] * wt
+    T_top = float(np.sum(ft * T[top]) / np.sum(ft)) - 273.15
+    fsb = float(np.sum(m.FmH_t * st["fs"][bot]) / np.sum(m.FmH_t))
+    flb = float(np.sum(m.nL_t * st["fl"][bot]) / max(np.sum(m.nL_t), 1e-9)) if p["nL"] > 0 else 1.0
+    field = {
+        "nr": nr, "nz": nz, "xi": m.xc.tolist(), "z": m.zc.tolist(), "R": m.Rc.tolist(),
+        "r": m.r.reshape(nz, nr).tolist(),
+        "T": (T - 273.15).reshape(nz, nr).tolist(), "t": (t - 273.15).reshape(nz, nr).tolist(),
+        "fs": st["fs"].reshape(nz, nr).tolist(),
+        "CO": (n[0] / O * 100).reshape(nz, nr).tolist(), "CO2": (n[1] / O * 100).reshape(nz, nr).tolist(),
+        "H2": (n[2] / O * 100).reshape(nz, nr).tolist(),
+        "etaCO": (n[1] / np.maximum(n[0] + n[1], 1e-9) * 100).reshape(nz, nr).tolist(),
+        "P": st["P"].reshape(nz, nr).tolist(), "Gz": st["Gz"].reshape(nz, nr).tolist(),
+        "Gr": st["Gr"].reshape(nz, nr).tolist(), "G": st["G"].reshape(nz, nr).tolist(),
+        "alpha": m.alpha.tolist(), "q_bot": m.q_bot.tolist(), "w_tube": m.w_tube.tolist(),
+        "R2": R["R2"].reshape(nz, nr).tolist(), "R1": R["R1"].reshape(nz, nr).tolist(),
+        "top_T": (T[top] - 273.15).tolist(), "top_etaCO": (n[1, top] / np.maximum(n[0, top] + n[1, top], 1e-9) * 100).tolist(),
+        "top_G": (st["Ftop"] / m.A_top).tolist(),
+    }
     return {
-        "rows": rows, "integrals": integ, "Q_wall": Q_wall,
-        "T_top": float(top[0] - 273.15), "t_top": float(top[1] - 273.15),
-        "T_bottom": float(bot[0] - 273.15), "t_bottom": float(bot[1] - 273.15),
-        "fs_bottom": float(bot[2]), "fl_bottom": float(bot[3]),
-        "P_top": float(top[10]), "P_bottom": float(bot[10]),
-        "C_gasified": float(bot[5]), "gas_top": gas_top,
-        "nodes": int(sol.x.size), "params": {k: v for k, v in p.items()
-                                            if isinstance(v, (int, float, bool))},
-        "burden_vol": p.get("burden_vol", {}),
+        "rows": rows, "integrals": integ, "Q_wall": st["Q_wall"],
+        "T_top": T_top, "t_top": float(np.mean(st["t_top_feed"])) - 273.15,
+        "T_bottom": rows[0]["Tg"], "t_bottom": rows[0]["Ts"],
+        "fs_bottom": fsb, "fl_bottom": flb,
+        "P_top": p["P_top"], "P_bottom": rows[0]["P"],
+        "C_gasified": float(np.sum(st["xc"][bot])), "gas_top": gas_top,
+        "nodes": int(N), "iterations": int(st["it"]), "converged": bool(st["converged"]),
+        "residual": [float(v) for v in st["hist"][-1]],
+        "params": {k: v for k, v in p.items() if isinstance(v, (int, float, bool))},
+        "burden_vol": p.get("burden_vol", {}), "field": field,
     }
 
 

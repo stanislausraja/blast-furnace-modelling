@@ -68,7 +68,7 @@ def _overview(inp, ctx):
         "profile": [[round(z, 3), round(r, 3)] for z, r in geo.profile()],
         "zones": [{"name": z["name"], "z0": z["z0"], "z1": z["z1"]} for z in geo.zones],
         "z_tuyere": geo.z_tuyere, "z_stockline": geo.z_stockline, "z_top": geo.z_top,
-        "t_hm": inp["t_hm"], "center_index": inp["center_index"],
+        "t_hm": inp["t_hm"], "t_soft": inp["t_soft"], "t_melt": inp["t_melt"],
     }
     if t:
         prof = t["profile"]
@@ -76,6 +76,9 @@ def _overview(inp, ctx):
         payload["temp"] = [[round(z, 2), round(tg, 1), round(ts, 1)] for z, tg, ts in prof[::step]]
         payload["z_soft"], payload["z_melt"] = t["z_soft"], t["z_melt"]
         payload["t_raft"] = ctx["energy_balance"]["T_raft"]
+        f = ctx["mass_balance"]["shaft"]["field"]
+        payload["f2"] = {"xi": [round(v, 4) for v in f["xi"]], "z": [round(v, 3) for v in f["z"]],
+                         "t": [[round(v, 1) for v in row] for row in f["t"]]}
     if "composition" in ctx:
         from .sections.composition import zone_info
         payload["zone_info"] = zone_info(inp, ctx)

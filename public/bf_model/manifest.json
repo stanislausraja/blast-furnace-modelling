@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "files": [
     "__init__.py",
     "registry.py",
@@ -9,6 +9,8 @@
     "core/schema.py",
     "core/shaft.py",
     "core/muchi.py",
+    "core/model2d.py",
+    "core/fields2d.py",
     "core/refcharts.py",
     "sections/__init__.py",
     "sections/geometry.py",

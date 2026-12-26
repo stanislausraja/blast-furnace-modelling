@@ -5,10 +5,10 @@ enthalpies of formation; fuels are treated as their elements (their small
 heat of formation is lumped into the PCI decomposition heat). Heat losses
 (stave/cooling water + shell) are the closing term.
 
-The top-gas temperature and composition are outputs of the Muchi shaft
+The top-gas temperature and composition are outputs of the 2-D shaft
 model (no longer inputs), so this balance and the temperature profile use
 the same top gas.  The closing heat loss is split into the shaft wall loss
-computed by the Muchi model and the remainder (bosh below the tuyeres,
+computed by the 2-D model and the remainder (bosh below the tuyeres,
 tuyeres, hearth), which must be positive for a thermally feasible furnace.
 """
 
@@ -92,7 +92,7 @@ def compute(inp, ctx):
     Q_wall_shaft = mb["shaft"]["Q_wall"]
     Q_lower = Q_loss - Q_wall_shaft
     if Q_loss >= 0 and Q_lower < 0:
-        warnings.append("The shaft wall loss computed by the Muchi model exceeds the total heat loss left by the "
+        warnings.append("The shaft wall loss computed by the 2-D model exceeds the total heat loss left by the "
                         "balance: nothing remains for the hearth/tuyere zone. The furnace is thermally short — "
                         "raise blast temperature or lower the wall heat-transfer coefficient / PCI.")
     T_raft, raceway_gas, _ = raft(inp, mb)
@@ -127,7 +127,7 @@ def report(inp, ctx):
     # ------------------------------------------------ Sankey: heat in -> furnace -> heat out
     sup = [(n, GJ(v) * per_t) for n, v in e["supply"] if GJ(v) * per_t > 1e-4]
     dem = [(n, GJ(v) * per_t) for n, v in e["demand"] if GJ(v) * per_t > 1e-4]
-    loss = [("Heat loss: shaft wall (Muchi)", GJ(e["Q_wall_shaft"]) * per_t),
+    loss = [("Heat loss: shaft wall (2-D model)", GJ(e["Q_wall_shaft"]) * per_t),
             ("Heat loss: tuyeres, bosh & hearth", GJ(e["Q_lower"]) * per_t)]
     dem += [(n, v) for n, v in loss if v > 1e-4]
     labels = [n for n, _ in sup] + ["BLAST FURNACE"] + [n for n, _ in dem]
@@ -166,8 +166,8 @@ def report(inp, ctx):
             kpi("Bosh gas H₂", rg_pct["H2"], "vol %", 1),
             kpi("Hot metal enthalpy", h_hot_metal(inp["t_hm"]) / 1000, "GJ/tHM", 3),
             kpi("Top gas sensible heat", GJ(dict(e["demand"])["Sensible heat of top gas"]) * per_t, "GJ/tHM", 2,
-            f"Top gas {e['t_top']:.0f} °C (Muchi)"),
-        kpi("Shaft wall loss (Muchi)", GJ(e["Q_wall_shaft"]) * per_t, "GJ/tHM", 2, "Stockline → tuyeres"),
+            f"Top gas {e['t_top']:.0f} °C (2-D model)"),
+        kpi("Shaft wall loss (2-D model)", GJ(e["Q_wall_shaft"]) * per_t, "GJ/tHM", 2, "Stockline → tuyeres"),
         kpi("Remaining loss (tuyeres, hearth)", GJ(e["Q_lower"]) * per_t, "GJ/tHM", 2,
             "Closing term − shaft wall loss", "ok" if e["Q_lower"] >= 0 else "bad"),
         ],
@@ -176,7 +176,7 @@ def report(inp, ctx):
             "terms": [
                 {"name": "Q supply", "items": [[n, GJ(v) * per_t] for n, v in e["supply"]]},
                 {"name": "Q demand", "items": [[n, GJ(v) * per_t] for n, v in e["demand"]], "side": "out"},
-                {"name": "Q loss", "items": [["Shaft wall (Muchi)", GJ(e["Q_wall_shaft"]) * per_t],
+                {"name": "Q loss", "items": [["Shaft wall (2-D model)", GJ(e["Q_wall_shaft"]) * per_t],
                                              ["Tuyeres, bosh & hearth (rest)", GJ(e["Q_lower"]) * per_t]],
                  "side": "out"},
             ],

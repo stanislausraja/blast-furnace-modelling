@@ -1,7 +1,8 @@
-"""Solid, gas and product composition at every height — Muchi (1967) kinetics.
+"""Solid, gas and product composition — 2-D (r, z) shaft model with Muchi (1967) kinetics.
 
-Gas composition, fractional reduction f_s and limestone decomposition f_l
-are the solution of the Muchi shaft model (core/muchi.py):
+Gas composition, fractional reduction f_s and limestone decomposition f_l are
+fields of the 2-D model (core/model2d.py); the reaction rates in every cell are
+Muchi's (core/muchi.py):
 
     R1  indirect reduction by CO   (unreacted-core model, Eq. 6, Eqs. 13-18)
     R2  solution loss C + CO2      (Eq. 23, effectiveness factor Eq. 26)
@@ -16,6 +17,7 @@ with the stage limits f_s = 1/9 and 1/3 that Muchi uses for K1.
 """
 
 from ..core.constants import M, NM3_PER_KMOL
+from ..core.fields2d import contour_chart, flow_arrows, isotherm_lines
 from ..core.schema import Field, Group, Section, kpi, table, chart
 from ..core.shaft import fe_phases, interp_row
 
@@ -32,16 +34,17 @@ INPUTS = [
     ], "Rate parameters of the overall reaction rates R1-R6.", True),
 ]
 
-# BF (A), Muchi 1967 Tables 1, 4, 6 vs this implementation (tests/validate_muchi_bfa.py)
+# BF (A), Muchi 1967 Tables 1, 4, 6 vs the previous 1-D implementation and this 2-D model
+# (tests/validate_bfa_2d.py: whole site model, BF (A) inputs, uniform radial burden)
 VALIDATION = [
-    # quantity, measured, Muchi 1967, this model (N from paper), this model (N from burden volume)
-    ["Top gas CO (vol %, dry)", 23.6, 23.9, 27.0, 22.9],
-    ["Top gas CO₂ (vol %, dry)", 18.4, 18.4, 16.6, 19.4],
-    ["Top gas H₂ (vol %, dry)", 4.4, 5.6, 4.5, 4.7],
-    ["Top gas volume (10⁵ Nm³/h)", "–", 2.689, 2.717, 2.656],
-    ["Top gas temperature (K)", 482, 572, 630, 622],
-    ["Fractional reduction at tuyere level", "–", "≈1", 0.961, 0.986],
-    ["Shaft pressure drop (atm)", 1.48, "–", 0.89, 0.85],
+    # quantity, measured, Muchi 1967 (1-D), previous 1-D implementation, this 2-D model
+    ["Top gas CO (vol %, dry)", 23.6, 23.9, 22.9, 25.4],
+    ["Top gas CO₂ (vol %, dry)", 18.4, 18.4, 19.4, 17.4],
+    ["Top gas H₂ (vol %, dry)", 4.4, 5.6, 4.7, 4.1],
+    ["Top gas volume (10⁵ Nm³/h)", "–", 2.689, 2.656, 2.695],
+    ["Top gas temperature (K)", 482, 572, 622, 651],
+    ["Fractional reduction at tuyere level", "–", "≈1", 0.986, 0.965],
+    ["Shaft pressure drop (atm)", 1.48, "–", 0.85, 0.82],
 ]
 
 
@@ -133,7 +136,7 @@ def report(inp, ctx):
          "stackgroup": "fe", "orientation": "h", "mode": "lines", "line": {"width": 0.5, "color": col},
          "fillcolor": col} for k, col in phase_colors.items()
     ], {"height": 520, "xaxis": {"title": "% of iron", "range": [0, 100]}, "yaxis": {"title": "Height (m)"}},
-        note="From the fractional reduction fₛ of the Muchi model, sequential path with stage limits 1/9 and 1/3.")
+        note="Cross-section mean of the 2-D fₛ field, sequential path with Muchi's stage limits 1/9 and 1/3.")
     gas_colors = {"CO": "#f08a24", "CO2": "#8c8c8c", "H2": "#5fa8d3", "H2O": "#9ad0ec", "N2": "#3f6e9a"}
     gas = chart("gas_profile", "Gas composition along the height (vol %, wet)", [
         {"type": "scatter", "x": [round(r[3]["gas_pct"][k], 2) for r in rows], "y": zs, "name": k, "mode": "lines",
@@ -157,7 +160,7 @@ def report(inp, ctx):
          "line": {"width": 2.5, "color": col}} for k, (col, lab) in rate_colors.items()
         if any(abs(r["rates"][k]) > 1e-6 for r in sh["rows"])
     ], {"height": 520, "xaxis": {"title": "kmol / (m³ bed · h)", "type": "log"}, "yaxis": {"title": "Height (m)"}},
-        note="Log scale; Muchi's overall rates per unit bed volume.")
+        note="Log scale; cross-section means of Muchi's overall rates per unit bed volume in the 2-D cells.")
 
     # ------------------------------------------------------ Rist diagram
     nFe = mb["n_Fe_HM"]
@@ -165,6 +168,19 @@ def report(inp, ctx):
     yb = mb["C_tuyere"] / nFe
     x_top = (mb["C_tuyere"] + mb["O_removed"]) / (nFe * R)
     y_top = R * x_top - yb
+    f = sh["field"]
+    cz = isotherm_lines(f, f["t"], [inp["t_soft"], inp["t_melt"]])
+    fs_field = contour_chart(
+        "field_fs", "Fractional reduction fₛ of the ore (2-D model)", f, [[v * 100 for v in row] for row in f["fs"]],
+        colorscale=[[0, "#8b1e1e"], [0.111, "#b03a2e"], [0.333, "#4a4a4a"], [0.6, "#8e6c4a"], [1, "#9fb8c8"]],
+        zmin=0, zmax=100, step=10, unit="%", extra=[cz],
+        note="fₛ = 0: hematite; 11 %: magnetite; 33 %: wüstite; 100 %: metallic iron. Ore near the axis is reduced "
+             "early by the hot central gas; ore at the wall reaches the cohesive zone less reduced.")
+    eta_field = contour_chart(
+        "field_eta", "Gas utilisation ηCO = CO₂/(CO + CO₂) and gas flow (2-D model)", f, f["etaCO"],
+        colorscale="Cividis", zmin=0, zmax=60, step=5, unit="%", extra=[flow_arrows(f, color="rgba(255,255,255,0.6)")],
+        note="The gas picks up oxygen from the ore on its way up: ηCO rises from 0 at the tuyeres to the top. "
+             "A low-ηCO channel marks where the gas passes quickly (central coke column).")
     rist = chart("rist", "Rist operating diagram (C + H₂ as reductants)", [
         {"type": "scatter", "x": [0, x_top], "y": [-yb, y_top], "mode": "lines+markers", "name": "Operating line",
          "line": {"color": "#f08a24", "width": 3}},
@@ -177,7 +193,7 @@ def report(inp, ctx):
             {"type": "line", "x0": 0, "x1": 2, "y0": 0, "y1": 0, "line": {"color": "#777", "width": 1}},
             {"type": "line", "x0": 1, "x1": 1, "y0": -yb - 0.3, "y1": y_top + 0.2, "line": {"color": "#777", "dash": "dot"}}]},
         note=f"Slope μ = (C + H₂)/Fe = {R:.2f} mol/mol Fe. Top gas at x = {x_top:.3f}. Built from the same "
-             "element balance as the Muchi top gas.")
+             "element balance as the 2-D model's top gas.")
 
     zone_rows = []
     for name, z0, z1, zm, Tg, Ts, s, state in _zone_rows(inp, ctx):
@@ -219,7 +235,9 @@ def report(inp, ctx):
     bed_rows = [["Burden volume flow F_s", pm["Fs"], "m³ bed/h"], ["Mean particle size d_p (Eq. 82)", pm["dp"] * 1000, "mm"],
                 ["Ore particles per m³ bed N", pm["N_ore"], "1/m³"], ["Coke particles per m³ bed N_c", pm["N_coke"], "1/m³"],
                 ["Hematite-equivalent flow F_mH", pm["FmH"], "kmol/h"], ["Initial fractional reduction fₛ₀", pm["fs0"], "–"],
-                ["Gas T at tuyere level (Eq. 92)", pm["T_b"] - 273.15, "°C"], ["Solver mesh nodes", sh["nodes"], "–"]]
+                ["Gas T at tuyere level (Eq. 92)", pm["T_b"] - 273.15, "°C"],
+                ["Grid (rings × rows)", f"{f['nr']} × {f['nz']}", "–"], ["Picard iterations", sh["iterations"], "–"],
+                ["Ore share at axis / wall", f"{f['alpha'][0]:.2f} / {f['alpha'][-1]:.2f}", "vol. fraction"]]
     return {
         "kpis": [
             kpi("Top gas CO / CO₂", f"{top['CO']:.1f} / {top['CO2']:.1f}", "vol %"),
@@ -228,22 +246,25 @@ def report(inp, ctx):
             kpi("fₛ at tuyere level", sh["fs_bottom"] * 100, "%", 1, "Fractional reduction leaving the shaft"),
             kpi("Indirect reduction", (1 - mb["r_d"]) * 100, "% of FeO→Fe", 1),
             kpi("H₂ share of indirect reduction", I["R5"] / ind_O * 100 if ind_O > 0 else 0, "%", 1, "∫R5 / ∫(R1+R5)"),
-            kpi("Solution loss carbon", I["R2"] * M["C"] * per_t, "kg/tHM", 0, "∫R2 (Muchi)"),
+            kpi("Solution loss carbon", I["R2"] * M["C"] * per_t, "kg/tHM", 0, "ΣR2·V over the 2-D cells"),
+            kpi("Top gas ηCO axis / wall", f"{f['top_etaCO'][0]:.0f} / {f['top_etaCO'][-1]:.0f}", "%", None,
+                "Radial gas utilisation at the stockline"),
             kpi("Rist slope μ", R, "mol/mol Fe", 2),
         ],
-        "charts": [phase, gas, progress, rates, rist],
+        "charts": [fs_field, eta_field, phase, gas, progress, rates, rist],
         "tables": [
             table("Composition at each zone (mid-height)",
                   ["Zone", "Ts (°C)", "fₛ (%)", "Fe₂O₃", "Fe₃O₄", "FeO", "Fe", "CO", "CO₂", "H₂", "N₂",
                    "ηCO (%)", "State"], zone_rows, 1,
                   "Iron phases in % of Fe; gas in vol % (wet)."),
-            table("Integrated reaction rates (Muchi model)", ["Reaction", "Rate", "Unit", "Per tHM", "Per-tHM unit"],
+            table("Integrated reaction rates (2-D model, Muchi kinetics)", ["Reaction", "Rate", "Unit", "Per tHM", "Per-tHM unit"],
                   react_rows, 2),
-            table("Bed parameters used by the Muchi model", ["Quantity", "Value", "Unit"], bed_rows, 3),
+            table("Bed and grid parameters of the 2-D model", ["Quantity", "Value", "Unit"], bed_rows, 3),
             table("Validation: blast furnace (A) of Muchi (1967)",
-                  ["Quantity", "Measured", "Muchi 1967", "This model (N paper)", "This model (N burden)"],
-                  VALIDATION, 3, "Rates at local gas pressure. Muchi's own top-gas temperature comes from his "
-                                 "overall heat balance (Table 6); the measured value is from Table 1."),
+                  ["Quantity", "Measured", "Muchi 1967 (1-D)", "Previous 1-D implementation", "This 2-D model"],
+                  VALIDATION, 3, "2-D model run with the BF (A) inputs and a uniform radial burden (not reported in "
+                                 "the paper). Muchi's own top-gas temperature comes from his overall heat balance "
+                                 "(Table 6); the measured value is from Table 1."),
             table("Products", ["Stream", "Composition (wt % / vol %)"], product_rows),
             table("Raw-material chemistry (dry basis, wt %)",
                   ["Material", "Fe₂O₃", "FeO", "SiO₂", "Al₂O₃", "CaO", "MgO", "Other", "Moisture"], charge_rows),
@@ -253,5 +274,5 @@ def report(inp, ctx):
 
 
 SECTION = Section("composition", "Chemical Composition",
-                  "Iron-oxide phases, gas composition and reaction rates along the furnace (Muchi 1967 kinetics).",
+                  "Reduction and gas-utilisation fields, iron phases, gas composition and reaction rates (2-D model, Muchi kinetics).",
                   compute, report, INPUTS, icon="flask")

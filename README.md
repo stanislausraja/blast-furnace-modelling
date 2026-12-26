@@ -7,10 +7,10 @@ so the website is fully static — no server, no build step — and deploys iden
 | Section | What it computes |
 |---|---|
 | **Furnace Geometry** | Inner profile, zone heights/diameters, inner & working volume, bosh/stack angles |
-| **Mass Balance** | `m charge + m blast = M tap + m gas`, element by element. Hot metal from the Fe balance; **top gas from the Muchi shaft model; coke rate computed** so that the carbon balance closes |
-| **Energy Balance** | Hess-law enthalpy balance (25 °C reference) shown as a heat-flow Sankey diagram, RAFT, bosh gas; heat loss split into the shaft wall loss of the Muchi model and the rest (tuyeres, hearth) |
-| **Temperature Distribution** | **Muchi (1967) 1-D kinetic model**: gas & burden temperatures, gas pressure (Ergun), thermal reserve zone, cohesive zone; 2-D picture with an assumed radial isotherm shape |
-| **Chemical Composition** | Fractional reduction, Fe-phase split, gas composition, reaction rates R1–R6 along the height, Rist diagram, validation against Muchi's BF (A) |
+| **Mass Balance** | `m charge + m blast = M tap + m gas`, element by element. Hot metal from the Fe balance; **top gas from the 2-D shaft model; coke rate computed** so that the carbon balance closes |
+| **Energy Balance** | Hess-law enthalpy balance (25 °C reference) shown as a heat-flow Sankey diagram, RAFT, bosh gas; heat loss split into the shaft wall loss of the 2-D model and the rest (tuyeres, hearth) |
+| **Temperature Distribution** | **2-D (r, z) model**: solid and gas temperature fields, gas-flow vectors, computed inverted-V cohesive zone, axial (mean / axis / wall) and radial profiles, pressure (2-D Ergun) |
+| **Chemical Composition** | 2-D fields of fractional reduction and gas utilisation, Fe-phase split, gas composition, reaction rates R1–R6, Rist diagram, validation against Muchi's BF (A) |
 | **Productivity & Economics** | Output forecast `Q = productivity × V_working` from the geometry, cost per tonne from the mass-balance consumptions and user prices, margin, break-even price, daily and annual profit (USD and IDR) |
 
 Next to the model charts the page draws **reference charts** (`core/refcharts.py`), each the classic diagram computed from its own equations with this model's result overlaid: Baur–Glaessner diagram, Boudouard equilibrium, Reichardt diagram, Ergun equation, Arrhenius plot, unreacted-core model, ideal Rist line through W, and the CaO–SiO₂–Al₂O₃ slag ternary.
@@ -18,7 +18,27 @@ Next to the model charts the page draws **reference charts** (`core/refcharts.py
 A **raw-material preset** selector (sidebar) loads an Indonesian, specification-based burden (Krakatau-group ore/pellet
 specs, Morowali met coke, Krakatau hot-metal ranges); sources are shown with the preset.
 
-## The Muchi shaft model (`public/bf_model/core/muchi.py`)
+## The 2-D shaft model (`public/bf_model/core/model2d.py`)
+
+Steady, axisymmetric (r, z) model of the furnace from the tuyere level to the stockline on a body-fitted grid
+(ξ = r/R(z), 12 equal-area rings × 56 rows). Finite volumes, upwind:
+
+* **gas flow** — vectorial Ergun equation −∇p = (a + b|G|)G with ∇·G = mass released by the reactions, solved as a
+  nonlinear pressure equation; gas enters from the raceway ring at the tuyere level, leaves at the top pressure;
+* **burden** — radial ore/coke distribution set at the stockline (central-coke index, peripheral ore), descent in
+  stream tubes ξ = const with a wall-weighted velocity; local particle numbers and sizes follow the ore share;
+* **cohesive zone** — Ergun resistance × `cz_mult` between the softening and melting isotherms of the computed
+  solid temperature, coke only below; its inverted-V shape is a result;
+* **kinetics** — Muchi's rates R1–R7 and moisture evaporation in every cell (local G, T, t, f_s, p);
+* **energy** — gas and solid enthalpy balances, gas–solid heat transfer (Ranz), radial dispersion
+  (k_er = c_p G d_p / Pe_r), heats of reaction to the solid, wall loss from the outer ring.
+
+Solved by Picard iteration in which each step is a sparse linear system (pressure; the four gas species with the
+rates linearised in the mole fractions; solid conversions by marching down each stream tube; gas and solid
+temperatures together), with kinetic continuation, false-transient damping and Anderson acceleration; warm start
+from the previous run. Validation: `tests/validate_bfa_2d.py` (Muchi's BF (A)).
+
+## Muchi kinetics (`public/bf_model/core/muchi.py`)
 
 I. Muchi, *Mathematical Model of Blast Furnace*, Trans. ISIJ 7 (1967) 223–237. Steady state, plug flow, from the
 stockline to the tuyere level; 11 ODEs (T, t, f_s, f_l, moisture, coke C gasified, n_CO, n_CO₂, n_H₂, n_H₂O, p) with

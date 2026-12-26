@@ -99,33 +99,36 @@ export function renderFurnace(container, ov, opts = {}) {
     }
     return zs;
   };
-  const s = ov.center_index || 0;
-  const shift = (x, z) => {
-    const r = radius(z);
-    const xi = Math.min(Math.abs(x) / r, 1);
-    return (s * (1 - xi * xi) - 0.25 * s) * Math.min(1, Math.max(0, (z - zt) / 3));
+  // computed 2-D solid temperature field (body-fitted grid: xi = r/R(z), rows z)
+  const f2 = ov.f2 || null;
+  const interp1 = (xs, ys, x) => {
+    if (x <= xs[0]) return ys[0];
+    for (let i = 1; i < xs.length; i++) if (x <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+    return ys[ys.length - 1];
   };
-  const isoCurve = (T, n = 48) => {
-    const z1 = zOfT(T);
-    if (z1 === null) return null;
+  const Tsolid = (x, z) => {
+    if (z <= zt) return ov.t_hm;
+    if (!f2) return 25;
+    const xi = Math.min(Math.abs(x) / radius(z), 1), zr = f2.z;
+    if (z <= zr[0]) return interp1(f2.xi, f2.t[0], xi);
+    if (z >= zr[zr.length - 1]) return interp1(f2.xi, f2.t[zr.length - 1], xi);
+    let k = 1;
+    while (k < zr.length - 1 && zr[k] < z) k++;
+    const w = (z - zr[k - 1]) / (zr[k] - zr[k - 1]);
+    return (1 - w) * interp1(f2.xi, f2.t[k - 1], xi) + w * interp1(f2.xi, f2.t[k], xi);
+  };
+  const isoCurve = (T, n = 48) => {     // height where the solid first reaches T, scanning down from the stockline
+    if (!f2) return null;
     const pts = [];
     for (let i = 0; i <= n; i++) {
       const x = -Rmax + 2 * Rmax * i / n;
-      const z = Math.min(Math.max(z1 + shift(x, z1), zt), zs);
-      pts.push([x, z]);
+      let zf = zt;
+      for (let z = zs; z >= zt; z -= 0.1) {
+        if (Tsolid(x, z) >= T) { zf = z; break; }
+      }
+      pts.push([x, Math.min(Math.max(zf, zt), zs)]);
     }
     return pts;
-  };
-  const Tsolid = (x, z) => {         // 2-D solid temperature, same formula as the Python field
-    if (z <= zt) return ov.t_hm;
-    const ze = Math.max(z - shift(x, z), zt);
-    for (let i = 1; i < temp.length; i++) {
-      if (temp[i][0] >= ze) {
-        const [za, , ta] = temp[i - 1], [zb, , tb] = temp[i];
-        return ta + (tb - ta) * (ze - za) / (zb - za);
-      }
-    }
-    return temp.length ? temp[temp.length - 1][2] : 25;
   };
   const curveD = (pts) => pts.map(([x, z], i) => `${i ? "L" : "M"} ${X(x).toFixed(1)} ${Y(z).toFixed(1)}`).join(" ");
 
@@ -183,7 +186,7 @@ export function renderFurnace(container, ov, opts = {}) {
   for (let T = 100; T <= 2000; T += 50) levels.push(T);
   const baseOpacity = mode === "thermal" ? 1 : 0.75;
   el("rect", { x: 0, y: Y(zs), width: W, height: Y(zt) - Y(zs), fill: tempColor(25), opacity: baseOpacity }, inner);
-  const Tmax = temp.length ? temp[0][2] : 1500;
+  const Tmax = f2 ? Math.max(...f2.t.flat()) : (temp.length ? temp[0][2] : 1500);
   for (const T of levels) {
     if (T > Tmax + 50) break;
     const c = isoCurve(T);
@@ -194,14 +197,11 @@ export function renderFurnace(container, ov, opts = {}) {
   // gas space above stockline
   el("rect", { x: 0, y: 0, width: W, height: Y(zs), fill: "#10141a" }, inner);
 
-  const curveSoft = ov.z_soft != null ? isoCurveAtZ(ov.z_soft) : null;
-  const curveMelt = ov.z_melt != null ? isoCurveAtZ(ov.z_melt) : (ov.z_soft != null ? isoCurveAtZ(zt) : null);
+  const curveSoft = ov.t_soft != null ? isoCurve(ov.t_soft) : null;
+  const curveMelt = ov.t_melt != null ? isoCurve(ov.t_melt) : null;
   function isoCurveAtZ(z1, n = 48) {
     const pts = [];
-    for (let i = 0; i <= n; i++) {
-      const x = -Rmax + 2 * Rmax * i / n;
-      pts.push([x, Math.min(Math.max(z1 + shift(x, z1), zt), zs)]);
-    }
+    for (let i = 0; i <= n; i++) pts.push([-Rmax + 2 * Rmax * i / n, Math.min(Math.max(z1, zt), zs)]);
     return pts;
   }
 
