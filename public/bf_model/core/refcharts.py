@@ -1,7 +1,7 @@
 """Reference charts: the classic diagram / law each model chart can be compared with.
 
 Every function draws the textbook diagram from its own equations; the
-Reichardt and Ergun charts also overlay the result of the model.  The page
+Reichardt, Ergun and slag-ternary charts also overlay the result of the model.  The page
 shows each one beside the model chart it is compared with.  attach() puts them on the model charts as c["ref_chart"].
 """
 
@@ -235,11 +235,17 @@ def rist_ideal(mb):
 
 # ----------------------------------------------------------------- slag ternary
 def slag_ternary(mb):
+    sl = mb["slag"]
+    tot = sl["CaO"] + sl["SiO2"] + sl["Al2O3"]
+    a, b, c = (sl["CaO"] / tot * 100, sl["SiO2"] / tot * 100, sl["Al2O3"] / tot * 100)
     win = [(43.6, 48.4, 8.0), (52.9, 39.1, 8.0), (46.0, 34.0, 20.0), (37.9, 42.1, 20.0), (43.6, 48.4, 8.0)]  # B2 0.9–1.35, Al2O3 8–20 %
     data = [
         {"type": "scatterternary", "a": [w[0] for w in win], "b": [w[1] for w in win], "c": [w[2] for w in win],
          "mode": "lines", "fill": "toself", "fillcolor": "rgba(95,168,211,0.18)", "line": {"color": BLUE},
          "name": "Blast furnace slag window"},
+        {"type": "scatterternary", "a": [round(a, 2)], "b": [round(b, 2)], "c": [round(c, 2)],
+         "mode": "markers+text", "text": ["  this model"], "textposition": "middle right", "name": "This model",
+         "marker": {"size": 13, "color": ORANGE, "symbol": "diamond"}},
     ]
     return chart("ref_ternary", "Reference: CaO–SiO₂–Al₂O₃ ternary (slag)", data,
                  {"height": 460, "ternary": {"sum": 100, "aaxis": {"title": {"text": "CaO"}},
