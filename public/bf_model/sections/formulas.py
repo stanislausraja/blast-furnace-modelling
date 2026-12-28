@@ -1,83 +1,162 @@
 """Formula sheet: the equations behind each key performance indicator.
 
-No inputs and no calculation of its own: one table per topic, each row
-giving the equation used in the code, what it yields, the inputs that move
-it and the KPIs it feeds.  Kept in step with the sections it describes.
+No inputs and no calculation of its own.  report() returns "formula_sheet":
+topics, each with numbered equations written in LaTeX (rendered in the page
+with KaTeX), what each one gives, the inputs that move it and the KPIs it
+feeds.  Kept in step with the sections it describes.
 """
 
-from ..core.schema import Section, table
+from ..core.schema import Section
 
-COLS = ["Formula", "Gives", "Inputs that move it", "KPI affected"]
+
+def eq(name, tex, gives, inputs, kpi, where=""):
+    return {"name": name, "tex": tex, "gives": gives, "inputs": inputs, "kpi": kpi, "where": where}
+
 
 TOPICS = [
-    ("1 · Geometry and productivity", [
-        ["V = ∫ π·R(z)² dz", "Volume of the furnace between two heights", "Diameters and heights of hearth, bosh, belly, stack, throat", "Inner / working volume"],
-        ["V_working = V(z_tuyere → z_stockline)", "Working volume", "Hearth height, stockline depth, profile", "Working volume, capacity"],
-        ["Q_cap = productivity_benchmark × V_working", "Benchmark hot-metal output (t/d)", "Benchmark productivity, geometry", "Benchmark capacity"],
-        ["productivity_model = Q_HM / V_working", "Productivity of the given charge (t/m³·d)", "Charge, geometry", "Productivity, capacity utilisation"],
-    ], "Volumes are integrated along the inner profile R(z); the working volume runs from the tuyere level to the stockline."),
-    ("2 · Mass balance", [
-        ["HM = (Fe_in − Fe_slag − Fe_dust) / x_Fe", "Hot-metal production", "Ore tonnages and Fe contents, Fe to slag, dust", "Hot metal production"],
-        ["x_Fe = 1 − (C + Si + Mn + P + S)_HM", "Iron fraction of hot metal", "Hot-metal targets C, Si, Mn, P, S", "Hot metal production"],
-        ["C_coke = C_top gas + C_HM + C_dust − C_PCI", "Carbon the coke must bring (closing term)", "PCI rate and C, hot-metal C, ηCO from the 2-D model", "Coke rate"],
-        ["coke_dry = C_coke / %C_coke", "Dry coke rate", "Coke C / ash / moisture", "Coke rate, fuel rate"],
-        ["fuel rate = coke + PCI", "Total fuel per tonne", "PCI rate, everything that moves the coke", "Fuel rate"],
-        ["CO + 2·CO₂ = O_blast + O_H₂O + O_fuel + O_ore − O_to H₂O", "Oxygen in the top gas", "Blast, O₂ enrichment, moisture, ore oxygen", "Top gas composition"],
-        ["ηCO = CO₂ / (CO + CO₂);  ηH₂ = H₂O / (H₂ + H₂O)", "Gas utilisation", "Kinetics and temperatures of the 2-D model", "ηCO, ηH₂, coke rate"],
-        ["r_d = O(FeO→Fe) by carbon / O(FeO→Fe) total", "Degree of direct reduction", "Reserve-zone temperature, ore reducibility", "r_d, coke rate"],
-        ["B2 = CaO / SiO₂", "Slag basicity", "Ore, flux and ash chemistry", "Slag basicity"],
-        ["N₂,top = N₂,blast + N_coke + N_PCI", "Nitrogen in the top gas", "Blast volume, O₂ enrichment", "Top gas volume and composition"],
-        ["closure = (in − out) / in", "Mass balance check", "—", "Mass balance closure"],
-    ], "The coke rate is an output: it is the carbon that closes the carbon balance for the gas utilisation predicted by the 2-D model, found by iteration (start 360 kg/tHM, stop below 0.2 % change)."),
-    ("3 · Energy balance and raceway", [
-        ["Q_supply = Q_demand + Q_loss  (Hess, reference 25 °C)", "Heat balance; losses are the closing term", "Fuel, blast temperature, burden", "Heat supply, heat losses"],
-        ["ΔH_r = Σ ΔH_f(products) − Σ ΔH_f(reactants)", "Reaction heats", "Composition of charge and products", "Heat demand"],
-        ["Σ n_i·h_i(RAFT) = H_blast + H_coke + H_PCI − ΔH_comb", "Raceway adiabatic flame temperature", "Hot-blast T, O₂ enrichment, moisture, PCI rate", "RAFT"],
-        ["T_gas,tuyere = (1 − η)·RAFT + η·t_coke  (Muchi Eq. 92)", "Gas temperature entering the shaft", "RAFT, raceway-coke temperature", "Gas T at tuyere level"],
-        ["Q_loss = Q_wall,shaft (2-D) + Q_lower", "Split of the heat losses", "Wall heat-transfer coefficient", "Heat losses"],
-    ], "RAFT and the bosh gas set the gas that enters the 2-D shaft model."),
-    ("4 · Gas flow and pressure (2-D)", [
-        ["−∇p = (a + b·|G|)·G", "Vectorial Ergun equation", "Particle sizes, voidage, gas T and p", "Pressure field, Δp"],
-        ["a = 150·μ(1−ε)² / (ε³·d_p²·ρ) · m_cz;  b = 1.75·(1−ε) / (ε³·d_p·ρ) · m_cz", "Viscous and inertial resistance", "Ore/coke share, voidage, cohesive-zone factor", "Δp, gas distribution"],
-        ["∇·G = S_m", "Gas mass balance with reaction source", "Reaction rates", "Gas flow field"],
-        ["∇·(K∇p) = −S_m,  K = 1/(a + b|G|)", "Pressure equation solved on the grid", "As above", "Blast pressure, shaft Δp"],
-        ["p_blast = p_top + Δp_shaft", "Blast pressure", "Top pressure, bed resistance", "Blast pressure"],
-    ], "Gas takes the path of least resistance: a coke-rich centre draws the gas to the axis."),
-    ("5 · Burden distribution and cohesive zone", [
-        ["g(ξ) = 1 − c·e^−(ξ/0.30)² + w·e^−((1−ξ)/0.15)²,  α ∝ g", "Radial ore share", "Central coke index c, ore at the wall w", "Gas distribution, radial profiles"],
-        ["v_s(ξ) ∝ 1 + b·ξ²", "Burden descent velocity", "Descent excess at the wall b", "Residence time, fields"],
-        ["1/d_p = α/d_ore + (1−α)/d_coke", "Mean particle size of the bed", "Ore and coke sizes, ore share", "Ergun resistance"],
-        ["softening: t = t_soft;  melting: t = t_melt", "Cohesive-zone boundaries (isotherms)", "Softening and melting temperatures", "Cohesive zone apex / root"],
-        ["m_cz = 1 + (m − 1)·w_cz(t)·α/ᾱ", "Extra resistance in the cohesive zone", "Cohesive-zone resistance factor", "Δp, gas distribution"],
-    ], "ξ = r/R(z): 0 at the axis, 1 at the wall."),
-    ("6 · Heat transfer", [
-        ["h_p = (2 + 0.6·Re^½·Pr^⅓)·k_g / d_p  (Ranz)", "Gas–particle heat-transfer coefficient", "Gas flux, particle size", "Gas–solid temperature gap"],
-        ["h_a = 6(1−ε)·h_p / d_p", "Heat transfer per m³ of bed", "Voidage, particle size", "Temperature fields, top gas T"],
-        ["k_er = c_p·G·d_p / Pe_r,  Pe_r = 10", "Radial dispersion", "Gas flux, particle size", "Radial temperature profiles"],
-        ["q_wall = U·A_w·(T − T_w)", "Wall heat loss (outer ring)", "Wall heat-transfer coefficient U", "Heat losses, wall temperature"],
-        ["TRZ: T_gas − t_solid < 50 K and 750 < t_solid < 1100 °C", "Thermal reserve zone (rows of the mean profile)", "Everything that sets the temperature field", "TRZ temperature and height range"],
-    ], ""),
-    ("7 · Reduction kinetics (Muchi 1967)", [
-        ["R1 = π d² N_ore C_t (x_CO − x_CO*) / [1/k_f + (d/2)((1−f)^−⅓ − 1)/D_e + 1/((1−f)^⅔·k₁(1 + 1/K₁))]", "Indirect reduction by CO (unreacted core)", "Ore size and porosity, temperature, gas composition", "ηCO, f_s, coke rate"],
-        ["R5: same form with H₂", "Indirect reduction by H₂", "PCI and blast moisture (H₂)", "ηH₂, H₂ share of reduction"],
-        ["R2: C + CO₂ → 2 CO (solution loss)", "Coke gasification", "Temperature, coke reactivity, rate constant", "Solution loss carbon, r_d, coke rate"],
-        ["R3: FeO(l) + C → Fe + CO", "Direct reduction of molten wüstite", "Melting temperature, f_s at the cohesive zone", "r_d, coke rate"],
-        ["k = k₀·exp(−E / RT)", "Temperature dependence of each rate (Arrhenius)", "Local temperature", "Where each reaction happens"],
-        ["ΔG° = 170 700 − 174.5·T  J/mol", "Boudouard equilibrium C + CO₂ ⇌ 2 CO", "Temperature, pressure", "CO/CO₂ low in the furnace"],
-        ["f_s = O removed / O in the ore", "Fractional reduction (11 % magnetite, 33 % wüstite)", "All of the above", "f_s at tuyere level, indirect reduction"],
-    ], "Rates are evaluated in every 2-D cell at its local gas flux, temperatures, pressure and particle numbers."),
-    ("8 · Rist diagram", [
-        ["μ = (C_tuyere + C_DR + H₂) / Fe", "Slope of the operating line (reductant per Fe)", "Coke, PCI, H₂, r_d", "Rist slope μ"],
-        ["y = μ·x − y_b,  y_b = C_tuyere / Fe", "Operating line (oxygen balance)", "Blast oxygen", "Rist diagram"],
-        ["μ_min = (y_W + y_b) / x_W,  W = (1.29, 1.05)", "Minimum slope through the wüstite point", "Blast oxygen", "Shaft efficiency μ_min/μ"],
-    ], "W uses the textbook wüstite–iron point."),
-    ("9 · Economics", [
-        ["cost/t = Σ price_i × consumption_i + fixed", "Cost per tonne of hot metal", "Prices, coke and PCI rates, ore tonnages", "Cost per tonne"],
-        ["credit/t = slag × p_slag + LHV_top gas × export % × p_top gas", "By-product credits", "Slag rate, top gas, prices", "Margin, break-even"],
-        ["margin/t = p_HM + credit − cost", "Margin per tonne", "Hot-metal price, all of the above", "Margin per tonne"],
-        ["break-even = cost − credit", "Hot-metal price with zero margin", "All costs and credits", "Break-even price"],
-        ["profit/yr = margin × Q_HM × operating days", "Annual profit", "Production basis, operating days", "Annual profit"],
-    ], "LHV of the top gas: CO 12.63 MJ/Nm³, H₂ 10.78 MJ/Nm³."),
+    ("Geometry and productivity",
+     "Volumes are integrated along the inner profile R(z) of the furnace.", [
+        eq("Volume between two heights", r"V = \int_{z_1}^{z_2} \pi\, R(z)^2 \, dz",
+           "Inner and working volume", "Diameters and heights of hearth, bosh, belly, stack and throat",
+           "Inner volume, working volume"),
+        eq("Working volume", r"V_{w} = V\!\left(z_{\text{tuyere}} \rightarrow z_{\text{stockline}}\right)",
+           "Volume from the tuyere level to the stockline", "Hearth height, stockline depth, profile",
+           "Working volume, capacity"),
+        eq("Benchmark capacity", r"Q_{\text{cap}} = P_{\text{bench}} \cdot V_{w}",
+           "Hot-metal output expected from the volume (t/d)", "Benchmark productivity, geometry",
+           "Benchmark capacity", r"P_{\text{bench}} = \text{benchmark productivity, t/(m}^3\cdot\text{d)}"),
+        eq("Productivity of the charge", r"P = \dfrac{Q_{HM}}{V_{w}}",
+           "Productivity of the given charge (t/m³·d)", "Charge, geometry", "Productivity, capacity utilisation"),
+    ]),
+    ("Mass balance",
+     "The coke rate is an output: the carbon that closes the carbon balance for the gas utilisation "
+     "predicted by the 2-D model, found by iteration (start 360 kg/tHM, stop below 0.2 % change).", [
+        eq("Hot-metal production", r"\dot m_{HM} = \dfrac{Fe_{\text{in}} - Fe_{\text{slag}} - Fe_{\text{dust}}}{x_{Fe}}",
+           "Hot metal (t/h)", "Ore tonnages and Fe contents, Fe to slag, dust", "Hot metal production"),
+        eq("Iron fraction of hot metal", r"x_{Fe} = 1 - \left(C + Si + Mn + P + S\right)_{HM}",
+           "Mass fraction of Fe in the hot metal", "Hot-metal targets", "Hot metal production"),
+        eq("Carbon balance (coke)", r"C_{\text{coke}} = C_{\text{top gas}} + C_{HM} + C_{\text{dust}} - C_{PCI}",
+           "Carbon the coke must bring (closing term)", "PCI rate and carbon, hot-metal C, ηCO of the 2-D model",
+           "Coke rate"),
+        eq("Coke rate", r"\text{coke}_{\text{dry}} = \dfrac{C_{\text{coke}}}{w_{C,\text{coke}}}",
+           "Dry coke per tonne of hot metal", "Carbon, ash and moisture of the coke", "Coke rate, fuel rate"),
+        eq("Fuel rate", r"FR = \text{coke} + PCI",
+           "Total fuel per tonne of hot metal", "PCI rate and everything that moves the coke", "Fuel rate"),
+        eq("Oxygen balance of the gas",
+           r"n_{CO} + 2\,n_{CO_2} = O_{\text{blast}} + O_{H_2O} + O_{\text{fuel}} + O_{\text{ore}} - O_{\rightarrow H_2O}",
+           "Oxygen carried by the top gas", "Blast, O₂ enrichment, moisture, ore oxygen", "Top gas composition"),
+        eq("Gas utilisation",
+           r"\eta_{CO} = \dfrac{CO_2}{CO + CO_2} \qquad \eta_{H_2} = \dfrac{H_2O}{H_2 + H_2O}",
+           "How far the reducing gas has been used", "Kinetics and temperatures of the 2-D model",
+           "ηCO, ηH₂, coke rate"),
+        eq("Degree of direct reduction",
+           r"r_d = \dfrac{O_{FeO \rightarrow Fe}\ \text{removed by carbon}}{O_{FeO \rightarrow Fe}\ \text{total}}",
+           "Share of wüstite reduced by carbon", "Reserve-zone temperature, ore reducibility", "r_d, coke rate"),
+        eq("Slag basicity", r"B_2 = \dfrac{CaO}{SiO_2}",
+           "Binary basicity of the slag", "Ore, flux and ash chemistry", "Slag basicity"),
+        eq("Nitrogen in the top gas", r"N_{2,\text{top}} = N_{2,\text{blast}} + N_{\text{coke}} + N_{PCI}",
+           "Nitrogen passes through unchanged", "Blast volume, O₂ enrichment", "Top gas volume and composition"),
+        eq("Mass-balance closure", r"\varepsilon_m = \dfrac{\sum \dot m_{\text{in}} - \sum \dot m_{\text{out}}}{\sum \dot m_{\text{in}}}",
+           "Check of the whole balance", "—", "Mass balance closure"),
+    ]),
+    ("Energy balance and raceway",
+     "Hess's law with 25 °C as reference; the heat losses are the closing term.", [
+        eq("Heat balance", r"Q_{\text{supply}} = Q_{\text{demand}} + Q_{\text{loss}}",
+           "Heat losses (closing term)", "Fuel, blast temperature, burden", "Heat supply, heat losses"),
+        eq("Heat of reaction", r"\Delta H_r = \sum \Delta H_f^{\circ}(\text{products}) - \sum \Delta H_f^{\circ}(\text{reactants})",
+           "Reaction heats of the balance", "Composition of charge and products", "Heat demand"),
+        eq("Raceway adiabatic flame temperature",
+           r"\sum_i n_i\, h_i(T_{RAFT}) = H_{\text{blast}} + H_{\text{coke}} + H_{PCI} - \Delta H_{\text{comb}}",
+           "RAFT", "Hot-blast temperature, O₂ enrichment, moisture, PCI rate", "RAFT"),
+        eq("Gas entering the shaft (Muchi Eq. 92)",
+           r"T_{g,\text{tuyere}} = (1-\eta)\, T_{RAFT} + \eta\, t_{\text{coke}}",
+           "Gas temperature at tuyere level", "RAFT, raceway-coke temperature", "Gas T at tuyere level"),
+        eq("Split of the heat losses", r"Q_{\text{loss}} = Q_{\text{wall,shaft}}^{\,2\text{-D}} + Q_{\text{lower}}",
+           "Shaft wall loss and the rest", "Wall heat-transfer coefficient", "Heat losses"),
+    ]),
+    ("Gas flow and pressure (2-D)",
+     "Gas takes the path of least resistance: a coke-rich centre draws the gas to the axis.", [
+        eq("Vectorial Ergun equation", r"-\nabla p = \left(a + b\,\lvert \mathbf{G} \rvert\right)\mathbf{G}",
+           "Pressure gradient from the gas mass flux", "Particle sizes, voidage, gas T and p", "Pressure field, Δp"),
+        eq("Viscous and inertial coefficients",
+           r"a = \dfrac{150\,\mu (1-\varepsilon)^2}{\varepsilon^3 d_p^2\, \rho}\, m_{cz} \qquad b = \dfrac{1.75\,(1-\varepsilon)}{\varepsilon^3 d_p\, \rho}\, m_{cz}",
+           "Bed resistance", "Ore/coke share, voidage, cohesive-zone factor", "Δp, gas distribution",
+           r"\varepsilon = \text{voidage},\ d_p = \text{particle size},\ m_{cz} = \text{cohesive-zone factor}"),
+        eq("Gas mass balance", r"\nabla \cdot \mathbf{G} = S_m",
+           "Gas flow field with reaction source", "Reaction rates", "Gas flow field"),
+        eq("Pressure equation", r"\nabla \cdot \left(K\, \nabla p\right) = -S_m, \qquad K = \dfrac{1}{a + b\,\lvert \mathbf{G} \rvert}",
+           "Pressure solved on the 2-D grid", "As above", "Blast pressure, shaft Δp"),
+        eq("Blast pressure", r"p_{\text{blast}} = p_{\text{top}} + \Delta p_{\text{shaft}}",
+           "Pressure at the tuyeres", "Top pressure, bed resistance", "Blast pressure"),
+    ]),
+    ("Burden distribution and cohesive zone",
+     "ξ = r / R(z): 0 at the axis, 1 at the wall.", [
+        eq("Radial ore share",
+           r"g(\xi) = 1 - c\, e^{-(\xi/0.30)^2} + w\, e^{-\left((1-\xi)/0.15\right)^2}, \qquad \alpha \propto g",
+           "Ore share across the radius", "Central coke index c, ore at the wall w", "Gas distribution, radial profiles"),
+        eq("Burden descent", r"v_s(\xi) \propto 1 + b\,\xi^2",
+           "Faster descent above the raceways", "Descent excess at the wall b", "Residence time, fields"),
+        eq("Mean particle size", r"\dfrac{1}{d_p} = \dfrac{\alpha}{d_{\text{ore}}} + \dfrac{1-\alpha}{d_{\text{coke}}}",
+           "Particle size of the mixed bed", "Ore and coke sizes, ore share", "Ergun resistance"),
+        eq("Cohesive-zone boundaries", r"t = t_{\text{soft}} \quad \text{(softening)}, \qquad t = t_{\text{melt}} \quad \text{(melting)}",
+           "Isotherms that bound the cohesive zone", "Softening and melting temperatures", "Cohesive zone apex / root"),
+        eq("Resistance of the cohesive zone", r"m_{cz} = 1 + (m - 1)\, w_{cz}(t)\, \dfrac{\alpha}{\bar\alpha}",
+           "Extra Ergun resistance of softened ore", "Cohesive-zone resistance factor", "Δp, gas distribution"),
+    ]),
+    ("Heat transfer", "", [
+        eq("Gas–particle heat transfer (Ranz)", r"h_p = \left(2 + 0.6\, Re^{1/2} Pr^{1/3}\right) \dfrac{k_g}{d_p}",
+           "Heat-transfer coefficient", "Gas flux, particle size", "Gas–solid temperature gap"),
+        eq("Per unit bed volume", r"h_a = \dfrac{6\,(1-\varepsilon)}{d_p}\, h_p",
+           "Heat transfer per m³ of bed", "Voidage, particle size", "Temperature fields, top gas T"),
+        eq("Radial dispersion", r"k_{er} = \dfrac{c_p\, G\, d_p}{Pe_r}, \qquad Pe_r = 10",
+           "Radial spreading of heat", "Gas flux, particle size", "Radial temperature profiles"),
+        eq("Wall heat loss", r"q_w = U A_w \left(T - T_w\right)",
+           "Heat lost through the wall (outer ring)", "Wall heat-transfer coefficient U", "Heat losses"),
+        eq("Thermal reserve zone criterion",
+           r"T_g - t_s < 50\ \text{K} \quad \text{and} \quad 750 < t_s < 1100\ ^{\circ}\text{C}",
+           "Rows of the mean profile that form the reserve zone", "Everything that sets the temperatures",
+           "TRZ temperature, TRZ height range"),
+    ]),
+    ("Reduction kinetics (Muchi 1967)",
+     "Rates are evaluated in every 2-D cell at its local gas flux, temperatures, pressure and particle numbers.", [
+        eq("Indirect reduction by CO (unreacted core)",
+           r"R_1 = \dfrac{\pi d^2 N_{\text{ore}}\, C_t \left(x_{CO} - x_{CO}^{*}\right)}{\dfrac{1}{k_f} + \dfrac{d}{2}\,\dfrac{(1-f)^{-1/3} - 1}{D_e} + \dfrac{1}{(1-f)^{2/3}\, k_1 \left(1 + 1/K_1\right)}}",
+           "Rate of oxygen removal by CO", "Ore size and porosity, temperature, gas composition", "ηCO, fₛ, coke rate",
+           r"k_f = \text{gas film},\ D_e = \text{pore diffusion},\ k_1 = \text{chemical step},\ K_1 = \text{equilibrium constant}"),
+        eq("Indirect reduction by H₂", r"R_5:\ \text{same form as } R_1 \text{ with } H_2",
+           "Rate of oxygen removal by H₂", "PCI and blast moisture", "ηH₂, H₂ share of reduction"),
+        eq("Solution loss", r"R_2:\quad C + CO_2 \rightarrow 2\,CO",
+           "Coke gasification", "Temperature, coke reactivity", "Solution loss carbon, r_d, coke rate"),
+        eq("Direct reduction of molten wüstite", r"R_3:\quad FeO_{(l)} + C \rightarrow Fe + CO",
+           "Reduction below the melting isotherm", "Melting temperature, fₛ at the cohesive zone", "r_d, coke rate"),
+        eq("Arrhenius law", r"k = k_0 \exp\!\left(-\dfrac{E}{RT}\right)",
+           "Temperature dependence of each rate", "Local temperature", "Where each reaction happens"),
+        eq("Boudouard equilibrium", r"\Delta G^{\circ} = 170\,700 - 174.5\, T \quad \text{J/mol}",
+           "C + CO₂ ⇌ 2 CO", "Temperature, pressure", "CO/CO₂ low in the furnace"),
+        eq("Fractional reduction", r"f_s = \dfrac{O_{\text{removed}}}{O_{\text{ore}}}",
+           "11 % magnetite, 33 % wüstite, 100 % iron", "All of the above", "fₛ at tuyere level, indirect reduction"),
+    ]),
+    ("Rist diagram", "W is the textbook wüstite–iron point (x = 1.29, y = 1.05).", [
+        eq("Slope of the operating line", r"\mu = \dfrac{C_{\text{tuyere}} + C_{DR} + H_2}{Fe}",
+           "Reductant per mole of iron", "Coke, PCI, H₂, r_d", "Rist slope μ"),
+        eq("Operating line", r"y = \mu\, x - y_b, \qquad y_b = \dfrac{C_{\text{tuyere}}}{Fe}",
+           "Oxygen balance as one straight line", "Blast oxygen", "Rist diagram"),
+        eq("Minimum slope", r"\mu_{\min} = \dfrac{y_W + y_b}{x_W}",
+           "Ideal line through W", "Blast oxygen", "Shaft efficiency μ_min / μ"),
+    ]),
+    ("Economics", "Lower heating values of the top gas: CO 12.63 MJ/Nm³, H₂ 10.78 MJ/Nm³.", [
+        eq("Cost per tonne", r"c = \sum_i p_i\, m_i + c_{\text{fixed}}",
+           "Cost of one tonne of hot metal", "Prices, coke and PCI rates, ore tonnages", "Cost per tonne",
+           r"p_i = \text{price},\ m_i = \text{consumption per tonne}"),
+        eq("By-product credits", r"cr = m_{\text{slag}}\, p_{\text{slag}} + LHV_{\text{top gas}}\, \phi_{\text{export}}\, p_{\text{gas}}",
+           "Credits for slag and exported top gas", "Slag rate, top gas, prices", "Margin, break-even"),
+        eq("Margin per tonne", r"M = p_{HM} + cr - c",
+           "Margin on each tonne of hot metal", "Hot-metal price and all of the above", "Margin per tonne"),
+        eq("Break-even price", r"p_{HM}^{\,\text{BE}} = c - cr",
+           "Hot-metal price with zero margin", "All costs and credits", "Break-even price"),
+        eq("Annual profit", r"\Pi = M \cdot Q_{HM} \cdot d_{\text{op}}",
+           "Profit per year", "Production basis, operating days", "Annual profit"),
+    ]),
 ]
 
 
@@ -86,12 +165,8 @@ def compute(inp, ctx):
 
 
 def report(inp, ctx):
-    return {
-        "kpis": [],
-        "tables": [table(title, COLS, rows, note=note) for title, rows, note in TOPICS],
-        "charts": [],
-        "warnings": [],
-    }
+    sheet = [{"title": t, "intro": intro, "items": items} for t, intro, items in TOPICS]
+    return {"kpis": [], "formula_sheet": sheet, "tables": [], "charts": [], "warnings": []}
 
 
 SECTION = Section("formulas", "Formulas",

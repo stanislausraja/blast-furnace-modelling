@@ -258,6 +258,36 @@ function kpiHTML(k) {
     ${k.hint ? `<div class="h">${esc(k.hint)}</div>` : ""}</div>`;
 }
 
+function formulaSheetHTML(sheet) {
+  if (!sheet || !sheet.length) return "";
+  return `<div class="fx-doc">${sheet.map((t, ti) => `
+    <section class="fx-topic">
+      <h3><span class="fx-num">${ti + 1}</span>${esc(t.title)}</h3>
+      ${t.intro ? `<p class="fx-intro">${esc(t.intro)}</p>` : ""}
+      ${t.items.map((it, ii) => `
+        <div class="fx-item">
+          <div class="fx-name">${esc(it.name)}</div>
+          <div class="fx-line"><div class="fx-tex" data-tex="${esc(it.tex)}">${esc(it.tex)}</div><div class="fx-no">(${ti + 1}.${ii + 1})</div></div>
+          ${it.where ? `<div class="fx-where">where <span class="fx-tex-inline" data-tex="${esc(it.where)}">${esc(it.where)}</span></div>` : ""}
+          <dl class="fx-meta">
+            <div><dt>Gives</dt><dd>${esc(it.gives)}</dd></div>
+            <div><dt>Moved by</dt><dd>${esc(it.inputs)}</dd></div>
+            <div><dt>KPI</dt><dd>${esc(it.kpi)}</dd></div>
+          </dl>
+        </div>`).join("")}
+    </section>`).join("")}</div>`;
+}
+
+function renderMath(root, tries = 0) {
+  if (!window.katex) { if (tries < 50) setTimeout(() => renderMath(root, tries + 1), 200); return; }
+  root.querySelectorAll("[data-tex]").forEach((el) => {
+    try {
+      window.katex.render(el.dataset.tex, el, { displayMode: el.classList.contains("fx-tex"), throwOnError: false });
+      el.removeAttribute("data-tex");
+    } catch (e) { /* leave the plain text */ }
+  });
+}
+
 function equationHTML(eq) {
   let html = `<div class="card equation"><h3>${esc(eq.title)}</h3><div class="eq-row">`;
   let prevOut = false;
@@ -298,8 +328,10 @@ function renderSection(view, sec, r) {
     ${alerts ? `<div class="alerts">${alerts}</div>` : ""}
     ${(r.equations || []).map(equationHTML).join("")}
     ${r.kpis?.length ? `<div class="kpis">${r.kpis.map(kpiHTML).join("")}</div>` : ""}
+    ${formulaSheetHTML(r.formula_sheet)}
     <div class="charts"></div>
     <div class="tables">${(r.tables || []).map(tableHTML).join("")}</div>`;
+  if (r.formula_sheet) renderMath(view);
   const ch = $(".charts", view);
   const drawChart = (c, ref) => {
     const card = document.createElement("div");
