@@ -10,7 +10,7 @@ The web page creates the input form and the result tab automatically.
 
 import traceback
 
-from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics
+from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics, formulas
 from .core import refcharts
 
 SECTIONS = [
@@ -20,6 +20,7 @@ SECTIONS = [
     temperature.SECTION,
     composition.SECTION,
     economics.SECTION,
+    formulas.SECTION,
 ]
 
 

@@ -20,6 +20,7 @@
     "sections/temperature.py",
     "sections/composition.py",
     "sections/economics.py",
+    "sections/formulas.py",
     "presets.py"
   ]
 }
