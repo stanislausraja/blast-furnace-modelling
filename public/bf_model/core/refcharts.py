@@ -1,8 +1,8 @@
 """Reference charts: the classic diagram / law each model chart can be compared with.
 
-Every function draws the textbook diagram from its own equations and overlays
-the result of this model on it, so the page can show "model vs. reference"
-side by side.  attach() puts them on the model charts as c["ref_chart"].
+Every function draws the textbook diagram from its own equations; the
+Reichardt, Ergun and slag-ternary charts also overlay the result of the model.  The page
+shows each one beside the model chart it is compared with.  attach() puts them on the model charts as c["ref_chart"].
 """
 
 import math
@@ -40,8 +40,6 @@ def baur_glaessner(rows):
     hi = [570 + 10 * i for i in range(74)]                  # 570 … 1300 °C
     lo = [400 + 10 * i for i in range(18)]                  # 400 … 570 °C
     bd = [450 + 10 * i for i in range(86)]
-    path = [(r[1], r[3]["gas_pct"]) for r in rows]
-    path = [(T, g["CO"] / (g["CO"] + g["CO2"]) * 100) for T, g in path if g["CO"] + g["CO2"] > 1e-6 and T <= 1300]
     data = [
         {"type": "scatter", "x": hi, "y": [round(mag_wus(t + 273.15), 2) for t in hi], "mode": "lines",
          "name": "Fe₃O₄ / FeO", "line": {"color": "#e0e0e0", "width": 2}},
@@ -51,8 +49,6 @@ def baur_glaessner(rows):
          "name": "Fe₃O₄ / Fe", "line": {"color": "#b0b0b0", "width": 2}},
         {"type": "scatter", "x": bd, "y": [round(_boudouard_co(t + 273.15, 1.0), 2) for t in bd], "mode": "lines",
          "name": "Boudouard (1 atm)", "line": {"color": GREY, "width": 2, "dash": "dash"}},
-        {"type": "scatter", "x": [round(T, 1) for T, _ in path], "y": [round(c, 2) for _, c in path],
-         "mode": "lines", "name": "This model (gas path, top → tuyeres)", "line": {"color": ORANGE, "width": 4}},
     ]
     ann = [{"x": 1150, "y": 90, "text": "Fe", "showarrow": False, "font": {"size": 15}},
            {"x": 1150, "y": 50, "text": "FeO (wüstite)", "showarrow": False, "font": {"size": 14}},
@@ -62,35 +58,29 @@ def baur_glaessner(rows):
                  {"height": 520, "xaxis": {"title": "Temperature (°C)", "range": [400, 1300]},
                   "yaxis": {"title": "CO / (CO + CO₂)  (%)", "range": [0, 100]}, "annotations": ann},
                  note="Equilibrium lines from standard Gibbs energies (Turkdogan; Biswas 1981); after Baur & Glaessner "
-                      "(1903). Orange: the gas of this model. It stays above the FeO/Fe line, i.e. reducing enough to "
-                      "make metallic iron, and comes closest to it at ≈ 900 °C — the thermal reserve zone, where real "
-                      "furnaces also run near wüstite–iron equilibrium (Rist's W point). Higher up the gas is far into "
-                      "the Fe field: there the reduction is limited by kinetics, not by thermodynamics.")
+                      "(1903). Each line is the gas composition in equilibrium with two iron phases: above the FeO/Fe line "
+                      "the gas can make metallic iron, between the lines wüstite is stable, below the Fe₃O₄/FeO line "
+                      "magnetite. Compare with the phase distribution of the model on the left.")
 
 
 # ----------------------------------------------------------------- Boudouard
 def boudouard(rows):
     T = [500 + 10 * i for i in range(91)]
     p_model = sum(r[3]["gas_pct"]["CO"] + r[3]["gas_pct"]["CO2"] for r in rows) / len(rows) / 100 * 3.0
-    path = [(r[1], r[3]["gas_pct"]) for r in rows]
-    path = [(t, g["CO2"] / (g["CO"] + g["CO2"]) * 100) for t, g in path if g["CO"] + g["CO2"] > 1e-6 and t <= 1400]
     data = [
         {"type": "scatter", "x": T, "y": [round(100 - _boudouard_co(t + 273.15, 1.0), 2) for t in T], "mode": "lines",
          "name": "Equilibrium, p(CO+CO₂) = 1 atm", "line": {"color": GREY, "width": 2, "dash": "dash"}},
         {"type": "scatter", "x": T, "y": [round(100 - _boudouard_co(t + 273.15, p_model), 2) for t in T],
          "mode": "lines", "name": f"Equilibrium, p(CO+CO₂) ≈ {p_model:.1f} atm",
          "line": {"color": "#e0e0e0", "width": 2}},
-        {"type": "scatter", "x": [round(t, 1) for t, _ in path], "y": [round(c, 2) for _, c in path],
-         "mode": "lines", "name": "This model", "line": {"color": ORANGE, "width": 4}},
     ]
     return chart("ref_boudouard", "Reference: Boudouard equilibrium C + CO₂ ⇌ 2 CO", data,
                  {"height": 520, "xaxis": {"title": "Temperature (°C)", "range": [500, 1400]},
                   "yaxis": {"title": "CO₂ / (CO + CO₂)  (%)", "range": [0, 100]}},
                  note="ΔG° = 170 700 − 174.5 T J/mol (Boudouard 1901). Above ≈ 1000 °C equilibrium leaves almost no "
-                      "CO₂, as in the model. Between ≈ 700 and 1000 °C the model gas holds more CO₂ than equilibrium "
-                      "because solution loss is slow there (kinetic control), which is why the top gas contains CO₂. "
-                      "Below ≈ 700 °C equilibrium would favour CO₂ (carbon deposition 2 CO → C + CO₂), which is "
-                      "kinetically frozen too.")
+                      "CO₂, so the gas low in the furnace is CO + H₂ + N₂ (compare the gas profile on the left). Below "
+                      "≈ 700 °C equilibrium would favour CO₂ (carbon deposition 2 CO → C + CO₂), but the reaction is "
+                      "too slow there to reach it.")
 
 
 # ----------------------------------------------------------------- Reichardt
@@ -193,17 +183,6 @@ def arrhenius(mb):
 
 # ----------------------------------------------------------------- shrinking core
 def shrinking_core(mb, geo):
-    sh = mb["shaft"]
-    vol = sum(sh["burden_vol"].values())                  # m³/h of burden
-    rows = sorted(sh["rows"], key=lambda r: r["depth"])
-    tm, fs = [0.0], [rows[0]["fs"]]
-    for a, b in zip(rows, rows[1:]):
-        dz = b["depth"] - a["depth"]
-        v = vol / geo.area((a["z"] + b["z"]) / 2)        # m/h descent velocity
-        tm.append(tm[-1] + dz / v)
-        fs.append(b["fs"])
-    t95 = next((t for t, f in zip(tm, fs) if f >= 0.95), tm[-1])
-    th = [t / t95 for t in tm]
     xs = [i / 50 for i in range(51)]
     chem = [min(1.0, 1 - (1 - x) ** 3) for x in xs]                          # 1 − (1−f)^{1/3} = t/τ
     film = xs                                                                 # f = t/τ
@@ -223,44 +202,35 @@ def shrinking_core(mb, geo):
          "name": "Chemical-reaction control", "line": {"color": "#e0e0e0", "width": 2, "dash": "dash"}},
         {"type": "scatter", "x": xs, "y": [round(100 * f, 2) for f in diff], "mode": "lines",
          "name": "Pore-diffusion control", "line": {"color": BLUE, "width": 2, "dash": "dash"}},
-        {"type": "scatter", "x": [round(x, 3) for x in th if x <= 1.5], "y": [round(100 * f, 2) for x, f in zip(th, fs) if x <= 1.5],
-         "mode": "lines", "name": "This model (fₛ)", "line": {"color": ORANGE, "width": 4}},
     ]
     return chart("ref_core", "Reference: Unreacted-core model of a reducing pellet", data,
-                 {"height": 520, "xaxis": {"title": "t / τ  (time ÷ time to complete reduction)", "range": [0, 1.5]},
+                 {"height": 520, "xaxis": {"title": "t / τ  (time ÷ time to complete reduction)", "range": [0, 1]},
                   "yaxis": {"title": "Fractional reduction (%)", "range": [0, 102]}},
-                 note=f"Yagi & Kunii (1955): f(t) for a sphere when one resistance controls. The model curve is fₛ "
-                      f"against burden residence time, scaled by the time to 95 % reduction ({t95:.1f} h). It is close to "
-                      f"the gas-film/linear shape: the reference curves are isothermal, whereas in the furnace the "
-                      f"burden heats up and the gas gets richer in CO on the way down, which speeds reduction late "
-                      f"and straightens the curve. Muchi's rate (Eq. 6) adds the three resistances in series.")
+                 note="Yagi & Kunii (1955): fractional reduction of a sphere against time when one resistance controls "
+                      "(isothermal). Muchi's rate (Eq. 6), used by the model, adds the three resistances in series.")
 
 
 # ----------------------------------------------------------------- Rist
 def rist_ideal(mb):
     nFe = mb["n_Fe_HM"]
-    mu = (mb["C_tuyere"] + mb["C_DR"] + mb["H2_total"]) / nFe
     yb = mb["C_tuyere"] / nFe
     xW, yW = 1.29, 1.05
     mu_min = (yW + yb) / xW
-    x_top = (mb["C_tuyere"] + mb["O_removed"]) / (nFe * mu)
     x_top_i = min(2.0, (yW + yb + 0.4) / mu_min)
     data = [
-        {"type": "scatter", "x": [0, x_top], "y": [-yb, mu * x_top - yb], "mode": "lines",
-         "name": f"This model, μ = {mu:.2f}", "line": {"color": ORANGE, "width": 3}},
         {"type": "scatter", "x": [0, x_top_i], "y": [-yb, mu_min * x_top_i - yb], "mode": "lines",
          "name": f"Ideal line through W, μ_min = {mu_min:.2f}", "line": {"color": GREEN, "width": 2, "dash": "dash"}},
         {"type": "scatter", "x": [xW], "y": [yW], "mode": "markers+text", "text": ["  W (wüstite / iron eq.)"],
          "textposition": "middle right", "name": "W point", "marker": {"size": 11, "symbol": "x", "color": GREEN}},
     ]
-    return chart("ref_rist", "Reference: Rist diagram, actual vs. ideal operating line", data,
+    return chart("ref_rist", "Reference: Rist diagram, ideal operating line through W", data,
                  {"height": 440, "xaxis": {"title": "x = O / (C + H₂) of gas", "range": [0, 2]},
                   "yaxis": {"title": "y = O / Fe"},
                   "shapes": [{"type": "line", "x0": 0, "x1": 2, "y0": 0, "y1": 0, "line": {"color": "#777", "width": 1}},
                              {"type": "line", "x0": 1, "x1": 1, "y0": -yb - 0.3, "y1": 2, "line": {"color": "#777", "dash": "dot"}}]},
-                 note=f"Rist & Meysson (1967): the ideal furnace's line pivots on the same tuyere point and touches W, "
-                      f"the wüstite–iron equilibrium in the thermal reserve zone. The model needs μ = {mu:.2f} mol "
-                      f"reductant/mol Fe against the minimum {mu_min:.2f}; the gap is the reductant-saving potential.")
+                 note=f"Rist & Meysson (1967): the ideal furnace's line starts at the same tuyere point and touches W, "
+                      f"the wüstite–iron equilibrium in the thermal reserve zone; its slope μ_min = {mu_min:.2f} mol "
+                      f"reductant/mol Fe is the minimum. Compare with the operating line of the model on the left.")
 
 
 # ----------------------------------------------------------------- slag ternary
@@ -284,7 +254,7 @@ def slag_ternary(mb):
                                              "bgcolor": "rgba(0,0,0,0)"},
                   "showlegend": True},
                  note="Composition normalised to CaO + SiO₂ + Al₂O₃ = 100 (MgO and minor oxides left out). The shaded "
-                      "window is the usual range of blast-furnace slags, B2 ≈ 0.9–1.35 and Al₂O₃ ≈ 8–20 %, which lies "
+                      "window is the range of blast-furnace slags, B2 ≈ 0.9–1.35 and Al₂O₃ ≈ 8–20 %, which lies "
                       "in the low-liquidus valley of the ternary (Osborn et al. 1954; Slag Atlas 1995).")
 
 
