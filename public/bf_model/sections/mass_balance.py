@@ -468,7 +468,7 @@ def report(inp, ctx):
         {"type": "scatter", "x": [inp["t_slag"]], "y": [round(sp["eta"], 4)], "mode": "markers+text",
          "text": [f"  {sp['eta']:.2f} Pa·s at {inp['t_slag']:.0f} °C"], "textposition": "middle right",
          "marker": {"size": 11, "color": "#f08a24"}, "name": "Tapping temperature"},
-    ], {"xaxis": {"title": "Temperature (°C)"}, "yaxis": {"title": "Viscosity (Pa·s)", "type": "log"},
+    ], {"xaxis": {"title": "Temperature (°C)"}, "yaxis": {"title": "Viscosity (Pa·s)", "range": [0, 1.2]},
         "legend": {"orientation": "h", "y": -0.25}},
         "η = A·T·exp(B/T) with A and B from the mole fractions of CaO+MgO+FeO+MnO and Al₂O₃ (Riboud et al. 1981). "
         "A fluid slag drains easily from the hearth and keeps the coke bed permeable.")
@@ -489,7 +489,7 @@ def report(inp, ctx):
          "text": [f"  this slag: B2 {b2_now:.2f}, S {sp['s_hm_pred']:.3f} %"], "textposition": "middle right",
          "marker": {"size": 11, "color": "#f08a24"}, "name": "This slag"},
     ], {"xaxis": {"title": "Slag basicity B2 = CaO/SiO₂ (CaO varied)"}, "yaxis": {"title": "Hot metal S (wt%)"},
-        "yaxis2": {"title": "Sulphur partition L_S", "overlaying": "y", "side": "right"},
+        "yaxis2": {"title": "Sulphur partition L_S", "overlaying": "y", "side": "right", "showgrid": False},
         "legend": {"orientation": "h", "y": -0.25}},
         "Optical basicity → sulphide capacity (Sosinsky & Sommerville 1986) → L_S with the oxygen potential of "
         "C-saturated iron under the CO pressure at tuyere level. Equilibrium values: real hearths reach less, so "
