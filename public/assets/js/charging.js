@@ -108,7 +108,6 @@ export function renderCharging(container, ov) {
     while (z < zs) { const h = PAIR * (type === ORE ? 0.5 : 0.5); z += h; bounds.push(new Float64Array(NX).fill(Math.min(z, zs)));
       layers.push({ type, b: bounds.length - 2 }); type = type === ORE ? COKE : ORE; }
     nextType = layers[layers.length - 1].type === ORE ? COKE : ORE; }
-  for (let i = 0; i < 900; i++) step(0.1);           // ~90 s of descent before the first frame
 
   function vAt(xi, z) {
     const r = radius(Math.max(z, zt));
@@ -161,6 +160,8 @@ export function renderCharging(container, ov) {
   }
   const isoCache = { soft: xis.map((x) => isoZ(x, tSoft)), melt: xis.map((x) => isoZ(x, tMelt)) };
   function meltZ(xi) { const i = Math.round(xi * (NX - 1)); return isoCache.melt[i]; }
+  for (let i = 0; i < 900; i++) step(0.1);           // ~90 s of descent before the first frame
+  drops.length = 0;
 
   // ------------------------------------------------------------------ drawing
   const ORE_RGB = [140, 74, 46], COKE_RGB = [38, 38, 40], SOFT_RGB = [214, 110, 40];
