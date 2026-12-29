@@ -69,7 +69,10 @@ export function renderCharging(container, ov) {
   function nearest(arr, v) { let b = 0; for (let i = 1; i < arr.length; i++) if (Math.abs(arr[i] - v) < Math.abs(arr[b] - v)) b = i; return b; }
   const tSoft = ov.t_soft, tMelt = ov.t_melt;
   const bDesc = ch.descent_wall ?? 0.3;
-  const normV = (() => { let s = 0, w = 0; xis.forEach((x) => { s += (1 + bDesc * x * x) * x; w += x; }); return s / w; })();
+  // the descent profile is applied at a quarter of its strength so the layers stay readable over the whole
+  // shaft (a real furnace also charges a V-shaped burden surface that offsets the faster descent at the wall)
+  const bVis = 0.25 * bDesc;
+  const normV = (() => { let s = 0, w = 0; xis.forEach((x) => { s += (1 + bVis * x * x) * x; w += x; }); return s / w; })();
   const PAIR = 1.35;                                 // m of ore + coke at the stockline (illustrative)
   const thick = (type, xi) => PAIR * (type === ORE ? alphaAt(xi) : 1 - alphaAt(xi));
 
@@ -111,7 +114,7 @@ export function renderCharging(container, ov) {
 
   function vAt(xi, z) {
     const r = radius(Math.max(z, zt));
-    return V0 * (1 + bDesc * xi * xi) / normV * (Rs / r) ** 2;
+    return V0 * (1 + bVis * xi * xi) / normV * (Rs / r) ** 2;
   }
 
   function step(dt) {
@@ -171,10 +174,7 @@ export function renderCharging(container, ov) {
   function cellColor(type, xi, z) {
     const T = tAt(xi, z);
     const heat = Math.min(Math.max((T - 300) / 1500, 0), 1);
-    if (type === COKE) {
-      const glow = hexToRgb(tempColor(Math.max(T, 0)));
-      return rgb(mix(COKE_RGB, glow, 0.42 * heat));
-    }
+    if (type === COKE) return rgb(mix(COKE_RGB, [150, 70, 35], 0.55 * heat));
     if (T >= tMelt) return null;                     // melted: the ore is gone, coke remains
     if (T >= tSoft) return rgb(mix(ORE_RGB, SOFT_RGB, 0.35 + 0.65 * (T - tSoft) / (tMelt - tSoft)), 0.95);
     const glow = hexToRgb(tempColor(Math.max(T, 0)));
