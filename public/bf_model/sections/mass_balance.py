@@ -17,6 +17,8 @@ raceway gas (an input of the shaft model) depends weakly on the coke (its O,
 N, H and the burden volume) the two are iterated to a fixed point.
 """
 
+import math
+
 from ..core.constants import (M, NM3_PER_KMOL, AIR_O2, ASH_COMPOSITION, DUST_COMPOSITION,
                               LIMESTONE_COMPOSITION)
 from ..core.schema import Field, Group, Section, kpi, table, chart, in_range
@@ -66,6 +68,10 @@ INPUTS = [
         Field("o2_purity", "Oxygen purity", "vol%", 99.5, 80, 100, 0.1),
         Field("humidity", "Blast moisture", "g/Nm³", 20.0, 0, 60, 1, "Per Nm³ of dry air"),
         Field("m_pci", "Pulverised coal injection (PCI)", "t/h", 40.0, 0, 120, 0.5),
+        Field("v_h2_inj", "Hydrogen injection", "Nm³/h", 0.0, 0, 120000, 500,
+              "H₂ injected cold through the tuyeres (decarbonisation scenario)"),
+        Field("v_ng_inj", "Natural gas injection (as CH₄)", "Nm³/h", 0.0, 0, 60000, 250,
+              "CH₄ injected cold through the tuyeres; cracks to C + 2 H₂ in the raceway"),
     ], "Everything entering through the tuyeres."),
     *[_ore_group(k, n) for k, n in ORES],
     _fuel_group("coke", "Coke", (87.5, 0.3, 1.0, 0.6, 10.1, 3.0)),
@@ -127,6 +133,13 @@ def _balance(inp, coke_wet, gas_override=None):
         for sp, pct in ASH_COMPOSITION.items():
             pool[sp] += f["ash"] * pct / 100
     pool["H2O_top"] += coke["water"]          # coke moisture evaporates in the throat
+
+    # ------------------------------------------------- gaseous tuyere injectants
+    n_h2_inj = inp.get("v_h2_inj", 0.0) / NM3_PER_KMOL
+    n_ch4_inj = inp.get("v_ng_inj", 0.0) / NM3_PER_KMOL
+    pool["C"] += n_ch4_inj * M["C"]
+    pool["H"] += (2 * n_h2_inj + 4 * n_ch4_inj) * M["H"]
+    m_inj = n_h2_inj * M["H2"] + n_ch4_inj * (M["C"] + 4 * M["H"])
 
     # ----------------------------------------------------------- limestone
     lime = inp["m_limestone"] * t
@@ -235,7 +248,7 @@ def _balance(inp, coke_wet, gas_override=None):
     # ----------------------------------------------------------- totals
     m_ore = sum(c[1] for c in charge_detail)
     m_charge = m_ore + coke["wet"] + lime
-    m_blast = m_blast_gas + pci["wet"]
+    m_blast = m_blast_gas + pci["wet"] + m_inj
     m_in = m_charge + m_blast
     m_out = hm + m_slag + m_gas + dust
 
@@ -243,6 +256,7 @@ def _balance(inp, coke_wet, gas_override=None):
         "warnings": warnings, "charge_detail": charge_detail, "coke": coke, "pci": pci, "lime": lime,
         "hm": hm, "hm_el": hm_el, "x_fe": x_fe, "slag": slag, "m_slag": m_slag, "dust": dust,
         "dust_comp": dust_comp, "gas": gas, "m_gas": m_gas,
+        "n_h2_inj": n_h2_inj, "n_ch4_inj": n_ch4_inj, "m_inj": m_inj,
         "n_air": n_air, "n_O2": n_O2, "n_N2_blast": n_N2_blast, "n_H2O_blast": n_H2O_blast,
         "m_moist": m_moist, "m_blast_gas": m_blast_gas,
         "m_ore": m_ore, "m_charge": m_charge, "m_blast": m_blast, "m_in": m_in, "m_out": m_out,
@@ -259,7 +273,7 @@ def _balance(inp, coke_wet, gas_override=None):
 
 def compute(inp, ctx):
     """Fixed point: coke rate <-> 2-D shaft model."""
-    from ..core import shaft
+    from ..core import shaft, raceway
     from .energy_balance import raft
     geo = ctx["geometry"]["geo"]
     t = 1000.0
@@ -270,16 +284,20 @@ def compute(inp, ctx):
         coke_wet = shaft._CACHE["coke"]
     history = []
     res = mb = None
+    p_blast = shaft._CACHE.get("p_blast", inp["p_top"] + 0.3)      # bar g, refined from the 2-D solution
     for it in range(8):
         mb = _balance(inp, coke_wet)
         T_raft = raft(inp, mb)[0]
         params = shaft.build_params(inp, geo, mb, T_raft)
+        rw = raceway.compute(inp, mb, inp["d_hearth"], p_blast)
+        params["l_race"] = rw["d_r_used"]
         model, sol, how = shaft.solve(params, geo)
         res = shaft.postprocess(model, sol, geo)
+        p_blast = (res["P_bottom"] - 1.0) * 1.01325
         g = res["gas_top"]
         C_top = g["CO"] + g["CO2"]
         C_fuel_needed = (C_top - mb["n_caco3"]) * M["C"] + mb["hm_el"]["C"] + mb["dust_comp"]["C"]
-        coke_C = C_fuel_needed - mb["pci"]["C"]
+        coke_C = C_fuel_needed - mb["pci"]["C"] - mb["n_ch4_inj"] * M["C"]
         new = coke_C / (inp["coke_c"] / 100 * coke_dry_frac)
         history.append((coke_wet, new, how))
         if new <= 0:
@@ -290,8 +308,10 @@ def compute(inp, ctx):
             break
         coke_wet = new
     shaft._CACHE["coke"] = coke_wet
+    shaft._CACHE["p_blast"] = p_blast
     mb = _balance(inp, coke_wet, gas_override=res["gas_top"])
     mb["shaft"] = res
+    mb["raceway"] = dict(rw, p_blast=p_blast)
     mb["T_raft"] = raft(inp, mb)[0]
     mb["coke_iterations"] = history
     # C balance check: tuyere C + shaft gasification + lower-zone C == fuel C to gas
@@ -350,6 +370,8 @@ def report(inp, ctx):
     blast = [["Air (dry)", tph(r["n_air"] * (AIR_O2 * M["O2"] + (1 - AIR_O2) * M["N2"]))],
              ["O₂ enrichment", tph(r["m_blast_gas"] - r["m_moist"] - r["n_air"] * (AIR_O2 * M["O2"] + (1 - AIR_O2) * M["N2"]))],
              ["Blast moisture", tph(r["m_moist"])], ["PCI", tph(r["pci"]["wet"])]]
+    if r["m_inj"] > 0:
+        blast.append(["H₂ / natural gas injection", tph(r["m_inj"])])
     equations = [{
         "title": "Overall mass balance",
         "unit": "t/h",
@@ -419,10 +441,69 @@ def report(inp, ctx):
         "hole": 0.55,
     }], {"height": 320})
 
+    # ------------------------------------------------ slag properties and sulphur
+    from ..core import slag as slg
+    hm_wt = {e: inp[f"hm_{e.lower()}"] for e in ("C", "Si", "Mn", "P", "S")}
+    bosh = r["bosh_gas"]
+    p_co = (1.0 + r["raceway"]["p_blast"] / 1.01325) * bosh["CO"] / sum(bosh.values())
+    s_tot = max(sl["S"], 0.0) + r["hm_el"]["S"]
+    sp = slg.analyse(sl, hm_wt, hm, r["m_slag"], s_tot, inp["t_slag"], inp["t_hm"], p_co)
+    kpis += [
+        kpi("Optical basicity Λ", sp["lambda"], "–", 3, "Duffy & Ingram; BF slags ≈ 0.62–0.68"),
+        kpi("Slag viscosity at tapping", sp["eta"], "Pa·s", 3, f"Riboud model at {inp['t_slag']:.0f} °C",
+            in_range(sp["eta"], 0.15, 0.6)),
+        kpi("Sulphide capacity C_S", f"{sp['cs']:.2e}", "", None, f"Sosinsky & Sommerville at {inp['t_hm']:.0f} °C"),
+        kpi("Sulphur partition L_S", sp["ls"], "(%S)/[%S]", 1, "Equilibrium estimate (C–CO oxygen potential)"),
+        kpi("Predicted hot metal S", sp["s_hm_pred"], "wt%", 3, f"Equilibrium; target {inp['hm_s']:.3f} %",
+            "ok" if sp["s_hm_pred"] <= max(inp["hm_s"], 0.04) else "warn"),
+    ]
+    Ts = list(range(1350, 1651, 10))
+    visc_chart = chart("slag_visc", "Slag viscosity vs temperature (Riboud model)", [
+        {"type": "scatter", "x": Ts, "y": [0.2] * len(Ts), "mode": "lines", "line": {"width": 0},
+         "showlegend": False, "hoverinfo": "skip"},
+        {"type": "scatter", "x": Ts, "y": [0.6] * len(Ts), "mode": "lines", "line": {"width": 0}, "fill": "tonexty",
+         "fillcolor": "rgba(76,195,138,0.13)", "name": "Typical BF slag at tapping 0.2–0.6 Pa·s"},
+        {"type": "scatter", "x": Ts, "y": [round(slg.viscosity_riboud(sp["x"], T), 4) for T in Ts], "mode": "lines",
+         "name": "This slag", "line": {"color": "#f08a24", "width": 3}},
+        {"type": "scatter", "x": [inp["t_slag"]], "y": [round(sp["eta"], 4)], "mode": "markers+text",
+         "text": [f"  {sp['eta']:.2f} Pa·s at {inp['t_slag']:.0f} °C"], "textposition": "middle right",
+         "marker": {"size": 11, "color": "#f08a24"}, "name": "Tapping temperature"},
+    ], {"xaxis": {"title": "Temperature (°C)"}, "yaxis": {"title": "Viscosity (Pa·s)", "type": "log"},
+        "legend": {"orientation": "h", "y": -0.25}},
+        "η = A·T·exp(B/T) with A and B from the mole fractions of CaO+MgO+FeO+MnO and Al₂O₃ (Riboud et al. 1981). "
+        "A fluid slag drains easily from the hearth and keeps the coke bed permeable.")
+    b2s = [round(0.85 + 0.025 * i, 3) for i in range(23)]
+    ls_c, s_c = [], []
+    for b in b2s:
+        trial = dict(sl, CaO=b * sl["SiO2"])
+        m_tr = r["m_slag"] - sl["CaO"] + trial["CaO"]
+        res = slg.analyse(trial, hm_wt, hm, m_tr, s_tot, inp["t_slag"], inp["t_hm"], p_co)
+        ls_c.append(round(res["ls"], 2)); s_c.append(round(res["s_hm_pred"], 4))
+    b2_now = sl["CaO"] / sl["SiO2"] if sl["SiO2"] > 0 else 0
+    sulphur_chart = chart("slag_sulphur", "Sulphur in hot metal vs slag basicity (equilibrium)", [
+        {"type": "scatter", "x": b2s, "y": s_c, "mode": "lines", "name": "Predicted hot metal S (wt%)",
+         "line": {"color": "#f08a24", "width": 3}},
+        {"type": "scatter", "x": b2s, "y": ls_c, "mode": "lines", "name": "L_S = (%S)/[%S]", "yaxis": "y2",
+         "line": {"color": "#5fa8d3", "width": 3, "dash": "dash"}},
+        {"type": "scatter", "x": [round(b2_now, 3)], "y": [round(sp["s_hm_pred"], 4)], "mode": "markers+text",
+         "text": [f"  this slag: B2 {b2_now:.2f}, S {sp['s_hm_pred']:.3f} %"], "textposition": "middle right",
+         "marker": {"size": 11, "color": "#f08a24"}, "name": "This slag"},
+    ], {"xaxis": {"title": "Slag basicity B2 = CaO/SiO₂ (CaO varied)"}, "yaxis": {"title": "Hot metal S (wt%)"},
+        "yaxis2": {"title": "Sulphur partition L_S", "overlaying": "y", "side": "right"},
+        "legend": {"orientation": "h", "y": -0.25}},
+        "Optical basicity → sulphide capacity (Sosinsky & Sommerville 1986) → L_S with the oxygen potential of "
+        "C-saturated iron under the CO pressure at tuyere level. Equilibrium values: real hearths reach less, so "
+        "measured hot metal S is usually higher.")
+    rows_slagprop = [["Optical basicity Λ", round(sp["lambda"], 3)], ["Viscosity at tapping (Pa·s)", round(sp["eta"], 3)],
+                     ["log C_S", round(math.log10(sp["cs"]), 3)], ["Activity coefficient log f_S", round(sp["log_fs"], 3)],
+                     ["Oxygen activity a_O (wt%)", f"{sp['a_o']:.2e}"], ["p_CO at tuyere level (atm)", round(p_co, 2)],
+                     ["L_S = (%S)/[%S]", round(sp["ls"], 1)], ["Predicted S in hot metal (wt%)", round(sp["s_hm_pred"], 4)],
+                     ["Predicted S in slag (wt%)", round(sp["s_slag_pred"], 3)]]
+
     return {
         "kpis": kpis,
         "equations": equations,
-        "charts": [sankey, slag_chart, gas_chart],
+        "charts": [sankey, slag_chart, gas_chart, visc_chart, sulphur_chart],
         "tables": [
             table("Inputs", ["Stream", "t/h", "kg/tHM", "% of total"], rows_in),
             table("Outputs", ["Stream", "t/h", "kg/tHM", "% of input"], rows_out),
@@ -434,6 +515,7 @@ def report(inp, ctx):
             table("Slag ratios", ["Index", "Value"], [["B2 = CaO/SiO₂", b2], ["B3 = (CaO+MgO)/SiO₂",
                   (sl["CaO"] + sl["MgO"]) / sl["SiO2"] if sl["SiO2"] > 0 else 0], ["B4 = (CaO+MgO)/(SiO₂+Al₂O₃)", b4],
                   ["Al₂O₃ in slag (%)", slag_pct["Al2O3"]]]),
+            table("Slag properties and sulphur (equilibrium estimate)", ["Quantity", "Value"], rows_slagprop, 4),
         ],
         "warnings": r["warnings"],
     }

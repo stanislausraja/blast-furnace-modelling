@@ -2,6 +2,7 @@
  * Everything (forms, tabs, results) is generated from the Python model's schema and
  * results, so new model sections appear here without changing this file. */
 import { renderFurnace, CMAP_CSS } from "./furnace.js";
+import { renderCharging } from "./charging.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const STORAGE_KEY = "bf-sim-inputs-v2";   // v2: Muchi model (coke rate is computed)
@@ -379,7 +380,7 @@ function renderOverview(view) {
     <div class="overview">
       <div class="card furnace-card">
         <div class="furnace-toolbar"><span></span>
-          <span class="seg"><button data-mode="process" class="${state.furnaceMode === "process" ? "on" : ""}">Process</button><button data-mode="thermal" class="${state.furnaceMode === "thermal" ? "on" : ""}">Isotherms</button></span>
+          <span class="seg"><button data-mode="process" class="${state.furnaceMode === "process" ? "on" : ""}">Process</button><button data-mode="thermal" class="${state.furnaceMode === "thermal" ? "on" : ""}">Isotherms</button><button data-mode="charging" class="${state.furnaceMode === "charging" ? "on" : ""}">Charging (animated)</button></span>
         </div>
         <div id="furnace"></div>
         <div style="padding: 0 10px 10px">
@@ -407,7 +408,8 @@ function renderOverview(view) {
           `<div class="alert warn">⚠ ${esc(w.text)}</div>`).join("")}</div></div>` : ""}
       </div>
     </div>`;
-  renderFurnace($("#furnace"), ov, {
+  if (state.furnaceMode === "charging") renderCharging($("#furnace"), ov);
+  else renderFurnace($("#furnace"), ov, {
     mode: state.furnaceMode, selected: state.zone, tBlast: state.values.t_blast,
     onSelect: (name) => { state.zone = name; renderView(); },
   });

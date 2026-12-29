@@ -15,10 +15,11 @@ Boundary conditions: raceway gas enters from a ring at the tuyere level at the
 mean temperature of Muchi Eq. 92; burden enters at the stockline (Eq. 89).
 """
 
+import math
 import numpy as np
 
 from ..core.fields2d import FURNACE_COLORSCALE as _FCS, cohesive_geometry, contour_chart, flow_arrows, isotherm_lines
-from ..core.schema import Field, Group, Section, kpi, table, chart
+from ..core.schema import Field, Group, Section, kpi, table, chart, in_range
 
 INPUTS = [
     Group("thermal_model", "Thermal Conditions (Muchi model)", [
@@ -46,8 +47,13 @@ INPUTS = [
               "Extra ore share in the outer ring (positive = peripheral ore, suppresses wall gas flow)"),
         Field("descent_wall", "Burden descent: wall/axis excess", "–", 0.30, 0, 1.5, 0.05,
               "Descent velocity ∝ 1 + value·(r/R)²: burden moves faster above the raceways"),
-        Field("l_race", "Raceway depth", "m", 1.4, 0.5, 3.0, 0.05,
-              "Gas enters the shaft from a ring this far inside the wall at tuyere level"),
+        Field("race_mode", "Raceway depth from blast conditions (1) or manual (0)", "–", 1.0, 0, 1, 1,
+              "1 = raceway depth from the Tamura et al. (1987) correlation (tuyeres, blast velocity, coke); "
+              "0 = use the manual raceway depth below"),
+        Field("n_tuyeres", "Number of tuyeres", "–", 30.0, 8, 50, 1),
+        Field("d_tuyere", "Tuyere nose diameter", "mm", 132.5, 80, 200, 0.5),
+        Field("l_race", "Raceway depth (manual)", "m", 1.4, 0.5, 3.0, 0.05,
+              "Used when the mode above is 0. Gas enters the shaft from a ring this far inside the wall"),
         Field("pe_r", "Radial Péclet number", "–", 10.0, 4, 30, 0.5,
               "Radial dispersion of heat and gas species in the packed bed: k_er = c_p·G·d_p/Pe_r"),
     ], "Radial burden and gas distribution of the 2-D (r, z) model.", True),
@@ -106,9 +112,39 @@ def _interp(profile, z, col):
     return profile[-1][col]
 
 
+def _raceway_chart(inp, rw):
+    """Raceway depth and area ratio against the number of tuyeres (same blast, same tuyere size)."""
+    from ..core import raceway as rwm
+    xs, dr, nr = [], [], []
+    for nt in range(16, 45):
+        u = rw["v_act"] / (nt * math.pi * rw["d_t"] ** 2 / 4.0)
+        d = rwm.depth_tamura(rw["d_t"], u, rw["p_blast"], inp["rho_coke"], inp["d_coke"] / 1000.0, inp["t_blast"])
+        xs.append(nt); dr.append(round(d, 3)); nr.append(round(rwm.area_ratio(rw["d_hearth"], min(d, 0.5 * rw["d_hearth"])), 4))
+    return chart("raceway", "Raceway depth and raceway/hearth area ratio vs number of tuyeres", [
+        {"type": "scatter", "x": xs, "y": [0.45] * len(xs), "mode": "lines", "line": {"width": 0}, "yaxis": "y2",
+         "showlegend": False, "hoverinfo": "skip"},
+        {"type": "scatter", "x": xs, "y": [0.50] * len(xs), "mode": "lines", "line": {"width": 0}, "yaxis": "y2",
+         "fill": "tonexty", "fillcolor": "rgba(76,195,138,0.15)", "name": "Good operation n = 0.45–0.50"},
+        {"type": "scatter", "x": xs, "y": dr, "mode": "lines", "name": "Raceway depth D_R (m)",
+         "line": {"color": "#f08a24", "width": 3}},
+        {"type": "scatter", "x": xs, "y": nr, "mode": "lines", "name": "Area ratio n", "yaxis": "y2",
+         "line": {"color": "#5fa8d3", "width": 3}},
+        {"type": "scatter", "x": [rw["n_t"]], "y": [round(rw["n_ratio"], 4)], "mode": "markers+text", "yaxis": "y2",
+         "text": [f"  this furnace: n = {rw['n_ratio']:.2f}"], "textposition": "middle right",
+         "marker": {"size": 12, "color": "#5fa8d3", "symbol": "diamond"}, "name": "This furnace"},
+    ], {"xaxis": {"title": "Number of tuyeres (same blast volume and tuyere diameter)"},
+        "yaxis": {"title": "Raceway depth D_R (m)"},
+        "yaxis2": {"title": "Raceway / hearth area ratio n", "overlaying": "y", "side": "right", "range": [0, 1]},
+        "legend": {"orientation": "h", "y": -0.25}},
+        "Fewer tuyeres for the same blast raise the blast velocity, so the raceway reaches deeper towards the centre. "
+        "D_R from Tamura et al. (1987); n = 1 − ((D_h − 2·D_R)/D_h)², the share of the hearth cross-section covered by "
+        "the raceway ring (Sugisaki et al. 1979: well-run furnaces at 0.45–0.50).")
+
+
 def report(inp, ctx):
     t = ctx["temperature"]
     sh = ctx["mass_balance"]["shaft"]
+    rw = ctx["mass_balance"]["raceway"]
     geo = ctx["geometry"]["geo"]
     prof = t["profile"]
     zs = [round(p[0], 3) for p in prof]
@@ -209,8 +245,16 @@ def report(inp, ctx):
             kpi("Solids T at tuyere level", sh["t_bottom"], "°C", 0),
             kpi("Blast pressure (calc.)", bar(sh["P_bottom"]), "bar g", 2,
                 f"Shaft Δp {bar(sh['P_bottom']) - bar(sh['P_top']):.2f} bar"),
+            kpi("Blast velocity at tuyere", rw["u_t"], "m/s", 0, f"{rw['n_t']} tuyeres × Ø {rw['d_t'] * 1000:.1f} mm",
+                in_range(rw["u_t"], 180, 300)),
+            kpi("Blast kinetic energy", rw["bke"], "kJ/s per tuyere", 0, "½·ṁ·u² per tuyere"),
+            kpi("Raceway depth", rw["d_r_used"], "m", 2,
+                "Manual input" if rw["manual"] else "Tamura et al. (1987) correlation",
+                in_range(rw["d_r_used"], 0.8, 2.2)),
+            kpi("Raceway / hearth area ratio n", rw["n_ratio"], "–", 3,
+                "Good operation 0.45–0.50 (Sugisaki et al. 1979)", in_range(rw["n_ratio"], 0.45, 0.50)),
         ],
-        "charts": [solid_field, gas_field, axial, pressure, radial],
+        "charts": [solid_field, gas_field, axial, pressure, radial, _raceway_chart(inp, rw)],
         "tables": [table("Temperature by zone (mid-height)", ["Zone", "z (m)", "Gas T (°C)", "Solid T (°C)", "State"],
                          rows, 1)],
         "warnings": warnings,

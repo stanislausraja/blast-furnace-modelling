@@ -66,5 +66,6 @@
   "d_coke": 53,
   "d_limestone": 33.1,
   "rho_coke": 960,
-  "eta_mix": 0.25
+  "eta_mix": 0.25,
+  "race_mode": 0.0
 }

@@ -296,3 +296,9 @@ td { vertical-align: top; }
 .fx-meta dt { font: 600 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: #c25e0c; }
 .fx-meta dd { margin: 2px 0 0; font: 13px/1.45 var(--sans); color: #2d3748; }
 @media (max-width: 900px) { .fx-topic { padding: 28px 22px 18px; } .fx-meta { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------- charging animation (Overview) */
+.charge-controls { display: flex; align-items: center; gap: 14px; padding: 4px 12px 8px; font-size: 13px; color: var(--muted); }
+.charge-controls button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; cursor: pointer; color: var(--text); }
+.charge-controls select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+.charge-status { font-style: italic; }

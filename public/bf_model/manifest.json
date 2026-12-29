@@ -13,6 +13,8 @@
     "core/fields2d.py",
     "core/warm2d.py",
     "core/refcharts.py",
+    "core/raceway.py",
+    "core/slag.py",
     "sections/__init__.py",
     "sections/geometry.py",
     "sections/mass_balance.py",
@@ -20,6 +22,7 @@
     "sections/temperature.py",
     "sections/composition.py",
     "sections/economics.py",
+    "sections/decarbonisation.py",
     "sections/formulas.py",
     "presets.py"
   ]

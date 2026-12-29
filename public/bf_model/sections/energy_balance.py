@@ -28,6 +28,7 @@ INPUTS = [
 ]
 
 CP_COKE = 1.65  # kJ/kg/K, mean 25-1500 degC
+HF_CH4 = -74.87  # kJ/mol, standard heat of formation of methane
 
 
 def raft(inp, mb):
@@ -39,14 +40,17 @@ def raft(inp, mb):
     blast = {"O2": mb["n_O2"], "N2": mb["n_N2_blast"], "H2O": n_blast_moist}
     C = mb["C_tuyere"]
     C_pci = min(mb["pci"]["C"] / M["C"], C)
-    C_coke = C - C_pci
+    C_ng = min(mb.get("n_ch4_inj", 0.0), C - C_pci)
+    C_coke = C - C_pci - C_ng
     heat = (h_mix(blast, inp["t_blast"]) * 1000                     # kJ/h (kmol * kJ/mol * 1000)
             + C_coke * M["C"] * CP_COKE * (inp["t_coke_raceway"] - 25)
             - HF["CO"] * C * 1000
             + HF["H2O_g"] * n_blast_moist * 1000
             + HF["H2O_l"] * n_pci_water * 1000
-            - mb["pci"]["dry"] * inp["pci_crack"])
-    products = {"CO": C, "H2": n_H2O + n_pci_H2, "N2": mb["n_N2_blast"] + mb["pci"]["N"] / M["N2"]}
+            - mb["pci"]["dry"] * inp["pci_crack"]
+            + HF_CH4 * mb.get("n_ch4_inj", 0.0) * 1000)                 # CH4 -> C + 2 H2 (endothermic)
+    products = {"CO": C, "H2": n_H2O + n_pci_H2 + mb.get("n_h2_inj", 0.0) + 2 * mb.get("n_ch4_inj", 0.0),
+                "N2": mb["n_N2_blast"] + mb["pci"]["N"] / M["N2"]}
     T = solve_temperature(heat, lambda T: h_mix(products, T) * 1000)
     return T, products, heat
 
@@ -78,6 +82,7 @@ def compute(inp, ctx):
         ("Limestone calcination", (HF["CaO"] + HF["CO2"] - HF["CaCO3"]) * mb["n_caco3"] * k),
         ("Evaporation of charge moisture", (HF["H2O_g"] - HF["H2O_l"]) * n_moist_l * k),
         ("PCI decomposition", mb["pci"]["dry"] * inp["pci_crack"]),
+        ("Natural gas cracking (CH₄ → C + 2 H₂)", -HF_CH4 * mb.get("n_ch4_inj", 0.0) * k),
         ("Sensible heat of hot metal", mb["hm"] * h_hot_metal(inp["t_hm"])),
         ("Sensible heat of slag", mb["m_slag"] * h_slag(inp["t_slag"])),
         ("Sensible heat of top gas", h_mix(g, t_top) * k),

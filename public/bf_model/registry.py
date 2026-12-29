@@ -10,7 +10,7 @@ The web page creates the input form and the result tab automatically.
 
 import traceback
 
-from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics, formulas
+from .sections import geometry, mass_balance, energy_balance, temperature, composition, economics, decarbonisation, formulas
 from .core import refcharts
 
 SECTIONS = [
@@ -20,6 +20,7 @@ SECTIONS = [
     temperature.SECTION,
     composition.SECTION,
     economics.SECTION,
+    decarbonisation.SECTION,
     formulas.SECTION,
 ]
 
@@ -80,6 +81,10 @@ def _overview(inp, ctx):
         f = ctx["mass_balance"]["shaft"]["field"]
         payload["f2"] = {"xi": [round(v, 4) for v in f["xi"]], "z": [round(v, 3) for v in f["z"]],
                          "t": [[round(v, 1) for v in row] for row in f["t"]]}
+        rw = ctx["mass_balance"].get("raceway", {})
+        payload["charge"] = {"alpha": [round(v, 4) for v in f["alpha"]], "descent_wall": inp["descent_wall"],
+                             "l_race": rw.get("d_r_used", inp["l_race"]), "n_tuyeres": rw.get("n_t", 30),
+                             "n_ratio": rw.get("n_ratio")}
     if "composition" in ctx:
         from .sections.composition import zone_info
         payload["zone_info"] = zone_info(inp, ctx)

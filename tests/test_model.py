@@ -210,3 +210,41 @@ def test_uniform_burden_gives_flatter_profile():
     fa, fb = a["mass_balance"]["shaft"]["field"], b["mass_balance"]["shaft"]["field"]
     spread = lambda f: f["top_T"][0] - f["top_T"][-1]
     assert spread(fb) > spread(fa)
+
+
+# ------------------------------------------------------------------ raceway, slag, decarbonisation
+def _kpis(res, sec):
+    return {k["label"]: k["value"] for k in res["results"][sec]["kpis"]}
+
+
+def test_raceway_depth_and_area_ratio():
+    from bf_model import registry
+    r = registry.run()
+    k = _kpis(r, "temperature")
+    assert 180 < k["Blast velocity at tuyere"] < 320
+    assert 1.0 < k["Raceway depth"] < 1.8               # Tamura et al.: about 1.4 m in large furnaces
+    assert 0.3 < k["Raceway / hearth area ratio n"] < 0.6
+    manual = registry.run({"race_mode": 0, "l_race": 1.0})
+    assert abs(_kpis(manual, "temperature")["Raceway depth"] - 1.0) < 1e-6
+
+
+def test_slag_viscosity_and_sulphur():
+    from bf_model import registry
+    k = _kpis(registry.run(), "mass_balance")
+    assert 0.62 < k["Optical basicity Λ"] < 0.70
+    assert 0.1 < k["Slag viscosity at tapping"] < 0.8      # Pa·s, typical BF slag
+    assert 10 < k["Sulphur partition L_S"] < 150
+    assert 0.0 < k["Predicted hot metal S"] < 0.1
+
+
+def test_injection_lowers_coke_and_raft():
+    from bf_model import registry
+    base = registry.run()
+    ng = registry.run({"v_ng_inj": 15000})
+    assert not ng["errors"]
+    kb, kn = _kpis(base, "mass_balance"), _kpis(ng, "mass_balance")
+    assert kn["Coke rate (dry)"] < kb["Coke rate (dry)"] - 20
+    assert _kpis(ng, "energy_balance")["RAFT"] < _kpis(base, "energy_balance")["RAFT"] - 100
+    assert abs(kn["Mass balance closure"]) < 0.05
+    d = _kpis(ng, "decarbonisation")
+    assert d["CO₂ change vs no injection"] < 0
