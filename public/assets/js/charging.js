@@ -90,7 +90,7 @@ export function renderCharging(container, ov) {
   wrap.appendChild(canvas);
   const cap = document.createElement("p");
   cap.className = "note"; cap.style.padding = "0 12px 8px";
-  cap.textContent = `Illustration driven by this model run: layer thickness across the radius from the ore share α(ξ) (axis ${ch.alpha[0].toFixed(2)}, wall ${ch.alpha[ch.alpha.length - 1].toFixed(2)}), faster descent at the wall (1 + ${bDesc.toFixed(2)}·ξ²), softening at ${tSoft} °C and melting at ${tMelt} °C from the computed solid-temperature field, raceway depth ${ch.l_race.toFixed(2)} m. Time is compressed: hours of descent are shown in about 90 seconds.`;
+  cap.textContent = `Illustration driven by this model run: layer thickness across the radius from the ore share α(ξ) (axis ${ch.alpha[0].toFixed(2)}, wall ${ch.alpha[ch.alpha.length - 1].toFixed(2)}), faster descent at the wall (model: 1 + ${bDesc.toFixed(2)}·ξ², drawn at reduced strength), softening at ${tSoft} °C and melting at ${tMelt} °C from the computed solid-temperature field, raceway depth ${ch.l_race.toFixed(2)} m. Time is compressed: hours of descent are shown in about 90 seconds.`;
   wrap.appendChild(cap);
   container.appendChild(wrap);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);

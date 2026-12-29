@@ -116,7 +116,7 @@ def _raceway_chart(inp, rw):
     """Raceway depth and area ratio against the number of tuyeres (same blast, same tuyere size)."""
     from ..core import raceway as rwm
     xs, dr, nr = [], [], []
-    for nt in range(16, 45):
+    for nt in range(22, 43):
         u = rw["v_act"] / (nt * math.pi * rw["d_t"] ** 2 / 4.0)
         d = rwm.depth_tamura(rw["d_t"], u, rw["p_blast"], inp["rho_coke"], inp["d_coke"] / 1000.0, inp["t_blast"])
         xs.append(nt); dr.append(round(d, 3)); nr.append(round(rwm.area_ratio(rw["d_hearth"], min(d, 0.5 * rw["d_hearth"])), 4))
@@ -133,8 +133,9 @@ def _raceway_chart(inp, rw):
          "text": [f"  this furnace: n = {rw['n_ratio']:.2f}"], "textposition": "middle right",
          "marker": {"size": 12, "color": "#5fa8d3", "symbol": "diamond"}, "name": "This furnace"},
     ], {"xaxis": {"title": "Number of tuyeres (same blast volume and tuyere diameter)"},
-        "yaxis": {"title": "Raceway depth D_R (m)"},
-        "yaxis2": {"title": "Raceway / hearth area ratio n", "overlaying": "y", "side": "right", "range": [0, 1]},
+        "yaxis": {"title": "Raceway depth D_R (m)", "range": [0, 3]},
+        "yaxis2": {"title": "Raceway / hearth area ratio n", "overlaying": "y", "side": "right", "range": [0, 0.9],
+                   "showgrid": False},
         "legend": {"orientation": "h", "y": -0.25}},
         "Fewer tuyeres for the same blast raise the blast velocity, so the raceway reaches deeper towards the centre. "
         "D_R from Tamura et al. (1987); n = 1 − ((D_h − 2·D_R)/D_h)², the share of the hearth cross-section covered by "
