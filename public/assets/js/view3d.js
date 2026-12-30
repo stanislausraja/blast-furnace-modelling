@@ -249,9 +249,20 @@ function build(container, ov) {
     sphere: new THREE.SphereGeometry(1, 10, 8), octa: new THREE.OctahedronGeometry(1, 0), box: new THREE.BoxGeometry(1.4, 1.1, 1.2),
   };
   const CAP = { Coke: 11000, Sinter: 9000, Pellet: 5000, "Lump ore": 3000, Limestone: 2000 };
+  // hot particles glow: a per-instance glow factor (aGlow) turns the instance colour into emitted light
+  const glowing = (mat) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = "attribute float aGlow;\nvarying float vGlow;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n  vGlow = aGlow;");
+      sh.fragmentShader = "varying float vGlow;\n" + sh.fragmentShader.replace("#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\n  totalEmissiveRadiance = vColor.rgb * vGlow;");
+    };
+    return mat;
+  };
   const meshes = {};
   for (const [n, m] of Object.entries(MAT)) {
-    const mesh = new THREE.InstancedMesh(geoms[m.shape], new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 }), CAP[n]);
+    const mesh = new THREE.InstancedMesh(geoms[m.shape], glowing(new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 })), CAP[n]);
+    mesh.geometry = mesh.geometry.clone();
+    mesh.geometry.setAttribute("aGlow", new THREE.InstancedBufferAttribute(new Float32Array(CAP[n]), 1).setUsage(THREE.DynamicDrawUsage));
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[n] * 3), 3);
     mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -349,13 +360,14 @@ function build(container, ov) {
         const heat = Math.min(Math.max((T - 500) / 1000, 0), 1);
         let c = p.c;
         if (L.type === ORE && T >= tSoft) { const w = (T - tSoft) / (tMelt - tSoft); c = c.map((v, j) => v * (1 - w) + SOFT[j] * w); }
-        const g = hotAt(T), ca = mesh.instanceColor.array, oc = k * 3, wg = (L.type === COKE ? 0.5 : 0.4) * heat;
+        const g = hotAt(T), ca = mesh.instanceColor.array, oc = k * 3, wg = (L.type === COKE ? 0.7 : 0.55) * heat;
+        mesh.geometry.attributes.aGlow.array[k] = 0.85 * heat * heat;
         ca[oc] = (c[0] * (1 - wg) + g[0] * wg) * p.tint; ca[oc + 1] = (c[1] * (1 - wg) + g[1] * wg) * p.tint; ca[oc + 2] = (c[2] * (1 - wg) + g[2] * wg) * p.tint;
       }
     }
     for (const n in meshes) {
       const m = meshes[n]; m.count = Math.min(cnt[n], CAP[n]);
-      m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true;
+      m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aGlow.needsUpdate = true;
     }
   }
 
@@ -477,14 +489,16 @@ function build(container, ov) {
 
   // dead man: static coke in the hearth
   {
-    const n = 900, mesh = new THREE.InstancedMesh(geoms.ico, new THREE.MeshStandardMaterial({ roughness: 0.9 }), n);
+    const n = 900, dg = geoms.ico.clone();
+    dg.setAttribute("aGlow", new THREE.InstancedBufferAttribute(new Float32Array(n).fill(0.5), 1));
+    const mesh = new THREE.InstancedMesh(dg, glowing(new THREE.MeshStandardMaterial({ roughness: 0.9 })), n);
     const mtx = new THREE.Matrix4(), col = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const y = 1.9 + Math.random() * (zt - 2.2), rr = Math.sqrt(Math.random()) * (Rh - 0.3) * (1 - 0.35 * (y - 1.9) / (zt - 1.9));
       const th = Math.random() * CUT, s = 0.3 * (0.75 + 0.5 * Math.random());
       mtx.compose(new THREE.Vector3(rr * Math.sin(th), y, rr * Math.cos(th)),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, 0)), new THREE.Vector3(s, s, s));
-      mesh.setMatrixAt(i, mtx); col.setRGB(0.36, 0.22, 0.14); mesh.setColorAt(i, col);
+      mesh.setMatrixAt(i, mtx); const v = 0.8 + 0.4 * Math.random(); col.setRGB(0.62 * v, 0.3 * v, 0.09 * v); mesh.setColorAt(i, col);
     }
     scene.add(mesh);
   }
