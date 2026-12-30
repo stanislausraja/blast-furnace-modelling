@@ -138,14 +138,14 @@ function build(container, ov) {
   legend.innerHTML = oreMix.map(([n, v]) => `<span><i style="background:${sw(MAT[n].color)}"></i>${n} ${(v / oreTot * 100).toFixed(0)} % of ore</span>`).join("") +
     `<span><i style="background:${sw(MAT.Coke.color)}"></i>Coke</span>
      <span><i style="background:linear-gradient(90deg,#5a1a6e,#f37819,#fcf3a4)"></i>Gas (colour = gas temperature)</span>
-     <span><i style="background:rgba(124,252,154,.5)"></i>Cohesive zone (${tSoft}–${tMelt} °C)</span>
+     <span><i style="background:linear-gradient(90deg,#75240f,#ff9e2e)"></i>Cohesive zone: fused ore layers (${tSoft} → ${tMelt} °C) with coke slits</span>
      <span><i style="background:#ffc04a"></i>Hot metal</span><span><i style="background:#b88a2b"></i>Slag</span>
      <span><i style="background:#fff3a0"></i>Raceway</span>`;
   wrap.appendChild(legend);
   const cap = document.createElement("p");
   cap.className = "note"; cap.style.padding = "6px 12px 8px";
   cap.textContent = `Driven by this model run: ore share across the radius ${ch.alpha[0].toFixed(2)} (axis) → ${ch.alpha[ch.alpha.length - 1].toFixed(2)} (wall), ` +
-    `ore mix from the charge, softening and melting from the 2-D solid-temperature field, gas paths from the 2-D gas mass flux, ` +
+    `ore mix from the charge, softening and melting from the 2-D solid-temperature field (in the cohesive zone each ore layer fuses into a ring that shrinks and melts from below; gas cannot pass a ring and runs sideways through the coke slits), gas paths from the 2-D gas mass flux, ` +
     `${ch.n_tuyeres} tuyeres with a raceway depth of ${ch.l_race.toFixed(2)} m. Drag to rotate, scroll to zoom. ` +
     `Time is compressed (hours shown in about 90 s) and particles are drawn about ten times larger than real.`;
   wrap.appendChild(cap);
@@ -207,17 +207,16 @@ function build(container, ov) {
   const hmPool = pool(1.3, 0.65, 0xffb340, 0xff8a1a);
   pool(0.6, 1.6, 0xb88a2b, 0x5a3a08);
 
-  // cohesive zone surfaces
+  // cohesive zone: softening (top) and melting (bottom) boundaries as thin lines on the two cut faces;
+  // the zone itself is drawn as fused ore layers separated by coke slits (see updateCZ)
   const czGroup = new THREE.Group(); scene.add(czGroup);
+  let czOn = true;
   for (const key of ["soft", "melt"]) {
     const p2 = []; xis.forEach((xi, i) => { const z = iso[key][i]; if (z != null) p2.push(new THREE.Vector2(Math.max(xi * radius(z), 0.001), z)); });
-    if (p2.length > 2) {
-      czGroup.add(new THREE.Mesh(new THREE.LatheGeometry(p2, 72, 0, CUT), new THREE.MeshBasicMaterial({
-        color: 0x7cfc9a, transparent: true, opacity: key === "soft" ? 0.10 : 0.16, side: THREE.DoubleSide, depthWrite: false })));
-      for (const th of [0, CUT]) {
-        const g = new THREE.BufferGeometry().setFromPoints(p2.map((p) => new THREE.Vector3(p.x * Math.sin(th), p.y, p.x * Math.cos(th))));
-        czGroup.add(new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0x7cfc9a, dashSize: 0.5, gapSize: 0.35 })));
-      }
+    if (p2.length > 2) for (const th of [0, CUT]) {
+      const g = new THREE.BufferGeometry().setFromPoints(p2.map((p) => new THREE.Vector3(p.x * Math.sin(th), p.y, p.x * Math.cos(th))));
+      czGroup.add(new THREE.Line(g, new THREE.LineDashedMaterial({ color: key === "soft" ? 0xffd9a0 : 0xffa040,
+        dashSize: 0.35, gapSize: 0.3, transparent: true, opacity: 0.55 })));
     }
   }
   czGroup.children.forEach((o) => o.computeLineDistances && o.computeLineDistances());
@@ -328,6 +327,7 @@ function build(container, ov) {
         if (z < zt - 0.3) continue;
         const T = tSolid(p.xi, Math.max(z, zt));
         if (L.type === ORE && T >= tMelt) continue;          // melted
+        if (czOn && L.type === ORE && T >= tSoft + 0.06 * (tMelt - tSoft)) continue;   // part of a fused ring
         const mesh = meshes[p.name], k = cnt[p.name]++;
         if (k >= CAP[p.name]) continue;
         const r = p.xi * radius(z), x = r * Math.sin(p.th), y = z, zz = r * Math.cos(p.th);
@@ -349,6 +349,122 @@ function build(container, ov) {
       m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true;
     }
   }
+
+  // ------------------------------------------------------------------ cohesive zone: fused ore layers + coke slits
+  // Where an ore layer lies between the softening and melting isotherms it is drawn as one fused, glowing ring
+  // (as found in dissected furnaces); it shrinks as it heats and is melted away from below. The coke layers
+  // between the rings stay as loose coke: these are the coke slits that carry the gas sideways.
+  const NTH = 48, NV = NX * (NTH + 1), NVERT = 2 * NV + 4 * NX + 2 * (NTH + 1), CZ_MAX = 16;
+  const czIdx = [];
+  {
+    const T_ = (i, k) => i * (NTH + 1) + k, B_ = (i, k) => NV + T_(i, k);
+    for (let i = 0; i < NX - 1; i++) for (let k = 0; k < NTH; k++) {
+      czIdx.push(T_(i, k), T_(i + 1, k), T_(i + 1, k + 1), T_(i, k), T_(i + 1, k + 1), T_(i, k + 1));
+      czIdx.push(B_(i, k), B_(i + 1, k + 1), B_(i + 1, k), B_(i, k), B_(i, k + 1), B_(i + 1, k + 1));
+    }
+    for (const base of [2 * NV, 2 * NV + 2 * NX]) for (let i = 0; i < NX - 1; i++) {
+      const a = base + 2 * i, b = base + 2 * (i + 1);
+      czIdx.push(a, b, b + 1, a, b + 1, a + 1);
+    }
+    const ob = 2 * NV + 4 * NX;
+    for (let k = 0; k < NTH; k++) { const a = ob + 2 * k, b = ob + 2 * (k + 1); czIdx.push(a, b, b + 1, a, b + 1, a + 1); }
+  }
+  const czMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05,
+    emissive: 0xffffff, emissiveIntensity: 0.6, side: THREE.DoubleSide, flatShading: false });
+  czMat.onBeforeCompile = (sh) => {             // the glow follows the vertex colour (hotter = brighter)
+    sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>",
+      "#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor.rgb;");
+  };
+  const czPool = [];
+  for (let n = 0; n < CZ_MAX; n++) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(NVERT * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(NVERT * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    g.setIndex(czIdx);
+    const m = new THREE.Mesh(g, czMat); m.frustumCulled = false; m.visible = false; scene.add(m);
+    // lumpy surface: smoothed random relief, fixed to the layer so it travels down with it
+    const nz = new Float32Array(NV).map(() => Math.random() * 2 - 1), sm = new Float32Array(NV);
+    for (let i = 0; i < NX; i++) for (let k = 0; k <= NTH; k++) {
+      let sum = 0, w = 0;
+      for (let di = -1; di <= 1; di++) for (let dk = -1; dk <= 1; dk++) {
+        const ii = i + di, kk = k + dk; if (ii < 0 || ii >= NX || kk < 0 || kk > NTH) continue;
+        sum += nz[ii * (NTH + 1) + kk]; w++;
+      }
+      sm[i * (NTH + 1) + k] = sum / w * 1.8;
+    }
+    czPool.push({ mesh: m, noise: sm, nzb: sm.map((v, j) => sm[(j * 7 + 13) % NV]), owner: null });
+  }
+  const C_SOFT = [0.46, 0.17, 0.07], C_MELT = [1.0, 0.62, 0.18];
+  const czColor = (T, tint) => {
+    const w = Math.min(Math.max((T - tSoft) / (tMelt - tSoft), 0), 1), e = w * w;
+    return [0, 1, 2].map((j) => (C_SOFT[j] * (1 - e) + C_MELT[j] * e) * tint);
+  };
+  let fused = [];                                  // [{a, b}] lower/upper height of each fused ring per xi (for the gas)
+  function updateCZ() {
+    fused = [];
+    const used = new Set();
+    if (czOn) for (const L of layers) {
+      if (L.type !== ORE || (forming && L === layers[layers.length - 1])) continue;
+      const lo = bounds[L.b], hi = bounds[L.b + 1];
+      const a = new Float64Array(NX), b = new Float64Array(NX), act = new Uint8Array(NX), tl = new Float64Array(NX), tu = new Float64Array(NX);
+      let any = false;
+      for (let i = 0; i < NX; i++) {
+        const zS = iso.soft[i]; if (zS == null) continue;
+        const zM = iso.melt[i] ?? zt - 0.3;
+        const lo2 = Math.max(lo[i], zM), hi2 = Math.min(hi[i], zS);
+        if (hi2 - lo2 > 0.03) {
+          const w = Math.min(Math.max((tSolid(xis[i], 0.5 * (lo2 + hi2)) - tSoft) / (tMelt - tSoft), 0), 1);
+          a[i] = lo2; b[i] = lo2 + (hi2 - lo2) * (1 - 0.35 * w);      // softening contraction
+          act[i] = 1; any = true;
+        }
+      }
+      if (!any) { L.cz = null; continue; }
+      // inactive points collapse onto a ring just beyond the nearest active one, so the ring tapers off cleanly
+      const xiE = new Float64Array(NX);
+      for (let i = 0; i < NX; i++) {
+        if (act[i]) { xiE[i] = xis[i]; continue; }
+        let j = -1; for (let d = 1; d < NX; d++) { if (i - d >= 0 && act[i - d]) { j = i - d; break; } if (i + d < NX && act[i + d]) { j = i + d; break; } }
+        const mid = 0.5 * (a[j] + b[j]);
+        a[i] = b[i] = mid; xiE[i] = Math.min(Math.max(xis[j] + Math.sign(i - j) * 0.5 / (NX - 1), 0), 1);
+      }
+      fused.push({ a, b });
+      let slot = L.cz && L.cz.owner === L ? L.cz : czPool.find((c) => !used.has(c) && (c.owner == null || !layers.includes(c.owner)));
+      if (!slot) continue;
+      slot.owner = L; L.cz = slot; used.add(slot);
+      const pos = slot.mesh.geometry.attributes.position.array, col = slot.mesh.geometry.attributes.color.array;
+      for (let i = 0; i < NX; i++) { tl[i] = tSolid(xis[i], a[i]); tu[i] = tSolid(xis[i], b[i]); }
+      const put = (v, r, th, z, c) => { const o = v * 3; pos[o] = r * Math.sin(th); pos[o + 1] = z; pos[o + 2] = r * Math.cos(th); col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; };
+      const relief = (i) => Math.min(0.12, (b[i] - a[i]) * 0.3);
+      for (let i = 0; i < NX; i++) {
+        const rel = relief(i);
+        for (let k = 0; k <= NTH; k++) {
+          const th = CUT * k / NTH, j = i * (NTH + 1) + k;
+          const zu = b[i] + slot.noise[j] * rel, zl = a[i] - slot.nzb[j] * rel * 0.6;
+          const tint = 0.85 + 0.12 * slot.noise[j];
+          put(j, xiE[i] * radius(zu), th, zu, czColor(tu[i], tint));
+          put(NV + j, xiE[i] * radius(zl), th, zl, czColor(tl[i], tint));
+        }
+      }
+      // caps on the two cut faces and at the wall reuse the surface heights
+      for (const [c, k] of [[0, 0], [1, NTH]]) for (let i = 0; i < NX; i++) {
+        const v = 2 * NV + c * 2 * NX + 2 * i, jt = i * (NTH + 1) + k, th = CUT * k / NTH;
+        put(v, Math.hypot(pos[jt * 3], pos[jt * 3 + 2]), th, pos[jt * 3 + 1], czColor(tu[i], 1));
+        const jb = NV + jt; put(v + 1, Math.hypot(pos[jb * 3], pos[jb * 3 + 2]), th, pos[jb * 3 + 1], czColor(tl[i], 1));
+      }
+      for (let k = 0; k <= NTH; k++) {
+        const v = 2 * NV + 4 * NX + 2 * k, jt = (NX - 1) * (NTH + 1) + k, th = CUT * k / NTH;
+        put(v, Math.hypot(pos[jt * 3], pos[jt * 3 + 2]), th, pos[jt * 3 + 1], czColor(tu[NX - 1], 1));
+        const jb = NV + jt; put(v + 1, Math.hypot(pos[jb * 3], pos[jb * 3 + 2]), th, pos[jb * 3 + 1], czColor(tl[NX - 1], 1));
+      }
+      const g = slot.mesh.geometry;
+      g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.computeVertexNormals();
+    }
+    for (const c of czPool) { c.mesh.visible = used.has(c); if (!used.has(c)) c.owner = null; }
+  }
+  const inFused = (xi, z) => {
+    for (const f of fused) { const lo = bAt(f.a, xi), hi = bAt(f.b, xi); if (z > lo && z < hi) return true; }
+    return false;
+  };
 
   // dead man: static coke in the hearth
   {
@@ -403,8 +519,12 @@ function build(container, ov) {
   const dropS = [];
   function updateDrops(dt) {
     if (Math.random() < dt * 25 && dropS.length < ND) {
-      const xi = Math.random() * 0.97, z = iso.melt[Math.round(xi * (NX - 1))];
-      if (z != null) dropS.push({ xi, th: Math.random() * CUT, z, v: 0 });
+      let xi = Math.random() * 0.97, z = iso.melt[Math.round(xi * (NX - 1))];
+      if (czOn && fused.length) {                         // from the underside of a ring that touches the melting line
+        const f = fused[(Math.random() * fused.length) | 0], i = (Math.random() * NX) | 0, zM = iso.melt[i];
+        if (zM != null && f.b[i] - f.a[i] > 0.03 && f.a[i] <= zM + 0.05) { xi = xis[i] + (Math.random() - 0.5) / (NX - 1); z = f.a[i]; }
+      }
+      if (z != null) dropS.push({ xi: Math.min(Math.max(xi, 0), 0.97), th: Math.random() * CUT, z, v: 0 });
     }
     for (const d of dropS) { d.v += 9.81 * 0.25 * dt; d.z -= d.v * dt; }
     for (let i = dropS.length - 1; i >= 0; i--) if (dropS[i].z < 1.9) dropS.splice(i, 1);
@@ -432,8 +552,12 @@ function build(container, ov) {
       const g = gasS[i];
       const T = look(gTg, g.xi, g.z), rho = 3.0 * 29 / (0.08206 * (T + 273.15));
       const uz = look(gGz, g.xi, g.z) / rho * GAS_FAST, ur = look(gGr, g.xi, g.z) / rho * GAS_FAST;
-      let r = g.xi * radius(g.z) + ur * dt;
-      g.z += uz * dt;
+      let r = g.xi * radius(g.z) + ur * dt, zn = g.z + uz * dt;
+      if (czOn && fused.length && inFused(Math.min(r / radius(zn), 0.985), zn)) {
+        // blocked by an impermeable fused ore layer: the gas turns sideways through the coke slit
+        r = g.xi * radius(g.z) + Math.hypot(uz, ur) * dt * 1.2; zn = g.z;
+      }
+      g.z = zn;
       g.xi = Math.min(Math.max(r / radius(g.z), 0.0), 0.985);
       if (g.z > zs || g.z < zt - 0.5) spawn(g);
       const rr = g.xi * radius(g.z), c = glowAt(look(gTg, g.xi, g.z)), o = i * 3;
@@ -451,10 +575,10 @@ function build(container, ov) {
   q("play").addEventListener("click", () => { playing = !playing; last = performance.now(); setBtn(); });
   q("speed").addEventListener("change", (e) => { speed = +e.target.value; });
   q("gas").addEventListener("change", (e) => { gas.visible = e.target.checked; });
-  q("cz").addEventListener("change", (e) => { czGroup.visible = e.target.checked; });
+  q("cz").addEventListener("change", (e) => { czOn = czGroup.visible = e.target.checked; updateCZ(); updateBurden(); });
   q("reset").addEventListener("click", homeCam);
   setBtn();
-  updateBurden(); updateGas(0); updateChute();
+  updateCZ(); updateBurden(); updateGas(0); updateChute();
 
   function loop(now) {
     if (!renderer.domElement.isConnected) {              // tab or mode changed: release the GPU
@@ -462,7 +586,7 @@ function build(container, ov) {
     }
     const dt = Math.min((now - last) / 1000, 0.05) * speed; last = now;
     if (playing) {
-      step(dt); updateBurden(); updateChute(); updateDrops(dt); if (gas.visible) updateGas(dt);
+      step(dt); updateCZ(); updateBurden(); updateChute(); updateDrops(dt); if (gas.visible) updateGas(dt);
       const fl = 0.75 + 0.25 * Math.sin(now / 90) * Math.sin(now / 37);
       raceways.forEach((g, i) => { g.material.opacity = 0.55 + 0.35 * fl * (0.8 + 0.2 * Math.sin(now / 60 + i)); });
       rLights.forEach((L) => { L.intensity = 22 + 12 * fl; });
