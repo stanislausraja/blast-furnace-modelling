@@ -15,7 +15,7 @@ const NX = 21;
 const ORE = "ore", COKE = "coke";
 const CUT = 1.5 * Math.PI;                         // visible sector (a quarter is cut away)
 const MAT = {
-  Coke: { color: [0.16, 0.16, 0.17], size: 0.30, shape: "ico" },
+  Coke: { color: [0.11, 0.11, 0.12], size: 0.32, shape: "ico" },
   Sinter: { color: [0.55, 0.27, 0.17], size: 0.21, shape: "dodeca" },
   Pellet: { color: [0.42, 0.45, 0.50], size: 0.15, shape: "sphere" },
   "Lump ore": { color: [0.36, 0.22, 0.15], size: 0.21, shape: "octa" },
@@ -162,10 +162,10 @@ function build(container, ov) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   const target = new THREE.Vector3(0, zTop * 0.48, 0);
-  const homeCam = () => { camera.position.set(-zTop * 1.05, zTop * 0.78, zTop * 1.25); controls.target.copy(target); controls.update(); };  // looks into the cut-away quadrant (x < 0, z > 0)
+  const homeCam = () => { camera.position.set(-zTop * 1.2, zTop * 0.8, zTop * 1.4); controls.target.copy(target); controls.update(); };  // looks into the cut-away quadrant (x < 0, z > 0)
   homeCam();
   const resize = () => {
-    const w = stage.clientWidth || 640, h = Math.min(Math.max(w * 1.15, 480), 860);
+    const w = stage.clientWidth || 640, h = Math.min(Math.max(w * 1.1, 460), 760);
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
   };
   resize();
@@ -264,7 +264,7 @@ function build(container, ov) {
   const SOFT = [0.86, 0.44, 0.15];
 
   let bounds = [], layers = [], forming = null, nextType = ORE, simT = 0;
-  const V0 = 0.30, DENS = 14.0;
+  const V0 = 0.30, DENS = 16.0;
   const makeParticles = (type, hMean) => {
     const vol = (CUT / (2 * Math.PI)) * Math.PI * Rs * Rs * hMean;
     const n = Math.round(vol * DENS * (type === COKE ? 0.55 : 1.0));
@@ -274,7 +274,14 @@ function build(container, ov) {
       const m = MAT[name], s = m.size * (0.75 + 0.5 * Math.random());
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3));
       const e = new THREE.Matrix4().compose(new THREE.Vector3(), q, new THREE.Vector3(s, s, s)).elements;
-      arr.push({ name, xi: Math.sqrt(Math.random()) * 0.985, th: Math.random() * CUT, f: Math.random(),
+      // most particles sit on the two cut faces so the layers read clearly; the rest fill the volume
+      let xi, th;
+      if (Math.random() < 0.65) {
+        xi = Math.random() * 0.985;
+        const d = 0.55 / Math.max(xi * Rs, 0.55) * Math.random();
+        th = Math.random() < 0.5 ? d : CUT - d;
+      } else { xi = Math.sqrt(Math.random()) * 0.985; th = Math.random() * CUT; }
+      arr.push({ name, xi, th, f: Math.random(),
         e: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]], c: m.color, tint: 0.85 + 0.3 * Math.random() });
     }
     return arr;
