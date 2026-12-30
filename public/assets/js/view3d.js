@@ -260,6 +260,15 @@ function build(container, ov) {
   // glow colours by temperature (look-up table)
   const LUT = []; for (let T = 0; T <= 2100; T += 10) LUT.push(tempColor(T).match(/\d+/g).map((v) => v / 255));
   const glowAt = (T) => LUT[Math.min(Math.max(Math.round(T / 10), 0), LUT.length - 1)];
+  // incandescence of hot solids (approximate black-body colour), used for the burden and the fused layers
+  const BB = [[500, [0.12, 0.02, 0.0]], [700, [0.55, 0.07, 0.01]], [900, [0.85, 0.22, 0.03]], [1100, [1.0, 0.42, 0.08]],
+    [1300, [1.0, 0.6, 0.2]], [1500, [1.0, 0.76, 0.42]], [1800, [1.0, 0.9, 0.72]]];
+  const BLUT = []; for (let T = 0; T <= 2100; T += 10) {
+    let i = 0; while (i < BB.length - 2 && T > BB[i + 1][0]) i++;
+    const [t0, c0] = BB[i], [t1, c1] = BB[i + 1], f = Math.min(Math.max((T - t0) / (t1 - t0), 0), 1);
+    BLUT.push(c0.map((v, k) => v + f * (c1[k] - v)));
+  }
+  const hotAt = (T) => BLUT[Math.min(Math.max(Math.round(T / 10), 0), BLUT.length - 1)];
   const SOFT = [0.86, 0.44, 0.15];
 
   let bounds = [], layers = [], forming = null, nextType = ORE, simT = 0;
@@ -337,10 +346,10 @@ function build(container, ov) {
         a[o + 4] = e[3]; a[o + 5] = e[4] * sq; a[o + 6] = e[5]; a[o + 7] = 0;
         a[o + 8] = e[6]; a[o + 9] = e[7] * sq; a[o + 10] = e[8]; a[o + 11] = 0;
         a[o + 12] = x; a[o + 13] = y; a[o + 14] = zz; a[o + 15] = 1;
-        const heat = Math.min(Math.max((T - 400) / 1300, 0), 1);
+        const heat = Math.min(Math.max((T - 500) / 1000, 0), 1);
         let c = p.c;
         if (L.type === ORE && T >= tSoft) { const w = (T - tSoft) / (tMelt - tSoft); c = c.map((v, j) => v * (1 - w) + SOFT[j] * w); }
-        const g = glowAt(T), ca = mesh.instanceColor.array, oc = k * 3, wg = (L.type === COKE ? 0.45 : 0.35) * heat;
+        const g = hotAt(T), ca = mesh.instanceColor.array, oc = k * 3, wg = (L.type === COKE ? 0.5 : 0.4) * heat;
         ca[oc] = (c[0] * (1 - wg) + g[0] * wg) * p.tint; ca[oc + 1] = (c[1] * (1 - wg) + g[1] * wg) * p.tint; ca[oc + 2] = (c[2] * (1 - wg) + g[2] * wg) * p.tint;
       }
     }
@@ -370,7 +379,7 @@ function build(container, ov) {
     for (let k = 0; k < NTH; k++) { const a = ob + 2 * k, b = ob + 2 * (k + 1); czIdx.push(a, b, b + 1, a, b + 1, a + 1); }
   }
   const czMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05,
-    emissive: 0xffffff, emissiveIntensity: 0.6, side: THREE.DoubleSide, flatShading: false });
+    emissive: 0xffffff, emissiveIntensity: 0.85, side: THREE.DoubleSide, flatShading: false });
   czMat.onBeforeCompile = (sh) => {             // the glow follows the vertex colour (hotter = brighter)
     sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>",
       "#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor.rgb;");
@@ -394,7 +403,7 @@ function build(container, ov) {
     }
     czPool.push({ mesh: m, noise: sm, nzb: sm.map((v, j) => sm[(j * 7 + 13) % NV]), owner: null });
   }
-  const C_SOFT = [0.46, 0.17, 0.07], C_MELT = [1.0, 0.62, 0.18];
+  const C_SOFT = [0.5, 0.16, 0.05], C_MELT = [1.0, 0.66, 0.22];
   const czColor = (T, tint) => {
     const w = Math.min(Math.max((T - tSoft) / (tMelt - tSoft), 0), 1), e = w * w;
     return [0, 1, 2].map((j) => (C_SOFT[j] * (1 - e) + C_MELT[j] * e) * tint);
