@@ -162,7 +162,7 @@ function build(container, ov) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   const target = new THREE.Vector3(0, zTop * 0.48, 0);
-  const homeCam = () => { camera.position.set(Rmax * 2.6, zTop * 0.72, Rmax * 3.4); controls.target.copy(target); controls.update(); };
+  const homeCam = () => { camera.position.set(-zTop * 1.05, zTop * 0.78, zTop * 1.25); controls.target.copy(target); controls.update(); };  // looks into the cut-away quadrant (x < 0, z > 0)
   homeCam();
   const resize = () => {
     const w = stage.clientWidth || 640, h = Math.min(Math.max(w * 1.15, 480), 860);
