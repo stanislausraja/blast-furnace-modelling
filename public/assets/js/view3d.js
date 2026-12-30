@@ -273,7 +273,7 @@ function build(container, ov) {
   const glowAt = (T) => LUT[Math.min(Math.max(Math.round(T / 10), 0), LUT.length - 1)];
   // incandescence of hot solids (approximate black-body colour), used for the burden and the fused layers
   const BB = [[500, [0.12, 0.02, 0.0]], [700, [0.55, 0.07, 0.01]], [900, [0.85, 0.22, 0.03]], [1100, [1.0, 0.42, 0.08]],
-    [1300, [1.0, 0.6, 0.2]], [1500, [1.0, 0.76, 0.42]], [1800, [1.0, 0.9, 0.72]]];
+    [1300, [1.0, 0.46, 0.09]], [1500, [1.0, 0.56, 0.15]], [1800, [1.0, 0.7, 0.32]]];
   const BLUT = []; for (let T = 0; T <= 2100; T += 10) {
     let i = 0; while (i < BB.length - 2 && T > BB[i + 1][0]) i++;
     const [t0, c0] = BB[i], [t1, c1] = BB[i + 1], f = Math.min(Math.max((T - t0) / (t1 - t0), 0), 1);
@@ -454,7 +454,12 @@ function build(container, ov) {
       slot.owner = L; L.cz = slot; used.add(slot);
       const pos = slot.mesh.geometry.attributes.position.array, col = slot.mesh.geometry.attributes.color.array;
       for (let i = 0; i < NX; i++) { tl[i] = tSolid(xis[i], a[i]); tu[i] = tSolid(xis[i], b[i]); }
-      const put = (v, r, th, z, c) => { const o = v * 3; pos[o] = r * Math.sin(th); pos[o + 1] = z; pos[o + 2] = r * Math.cos(th); col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; };
+      const OFF = 0.32;                               // metres in front of each cut face
+      const put = (v, r, th, z, c) => {
+        const o = v * 3; pos[o] = r * Math.sin(th); pos[o + 1] = z; pos[o + 2] = r * Math.cos(th);
+        if (th < 1e-9) pos[o] -= OFF * Math.min(r / 0.6, 1); else if (th > CUT - 1e-9) pos[o + 2] += OFF * Math.min(r / 0.6, 1);
+        col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2];
+      };
       const relief = (i) => Math.min(0.12, (b[i] - a[i]) * 0.3);
       for (let i = 0; i < NX; i++) {
         const rel = relief(i);
@@ -469,13 +474,13 @@ function build(container, ov) {
       // caps on the two cut faces and at the wall reuse the surface heights
       for (const [c, k] of [[0, 0], [1, NTH]]) for (let i = 0; i < NX; i++) {
         const v = 2 * NV + c * 2 * NX + 2 * i, jt = i * (NTH + 1) + k, th = CUT * k / NTH;
-        put(v, Math.hypot(pos[jt * 3], pos[jt * 3 + 2]), th, pos[jt * 3 + 1], czColor(tu[i], 1));
-        const jb = NV + jt; put(v + 1, Math.hypot(pos[jb * 3], pos[jb * 3 + 2]), th, pos[jb * 3 + 1], czColor(tl[i], 1));
+        const jb = NV + jt, zu = pos[jt * 3 + 1], zl = pos[jb * 3 + 1];
+        put(v, xiE[i] * radius(zu), th, zu, czColor(tu[i], 1)); put(v + 1, xiE[i] * radius(zl), th, zl, czColor(tl[i], 1));
       }
       for (let k = 0; k <= NTH; k++) {
         const v = 2 * NV + 4 * NX + 2 * k, jt = (NX - 1) * (NTH + 1) + k, th = CUT * k / NTH;
-        put(v, Math.hypot(pos[jt * 3], pos[jt * 3 + 2]), th, pos[jt * 3 + 1], czColor(tu[NX - 1], 1));
-        const jb = NV + jt; put(v + 1, Math.hypot(pos[jb * 3], pos[jb * 3 + 2]), th, pos[jb * 3 + 1], czColor(tl[NX - 1], 1));
+        const jb = NV + jt, zu = pos[jt * 3 + 1], zl = pos[jb * 3 + 1];
+        put(v, xiE[NX - 1] * radius(zu), th, zu, czColor(tu[NX - 1], 1)); put(v + 1, xiE[NX - 1] * radius(zl), th, zl, czColor(tl[NX - 1], 1));
       }
       const g = slot.mesh.geometry;
       g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.computeVertexNormals();
