@@ -302,3 +302,6 @@ td { vertical-align: top; }
 .charge-controls button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; cursor: pointer; color: var(--text); }
 .charge-controls select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
 .charge-status { font-style: italic; }
+.v3d-stage { width: 100%; }
+.v3d-stage canvas { display: block; width: 100% !important; border-radius: 8px; cursor: grab; touch-action: none; }
+.charge-controls label { display: inline-flex; align-items: center; gap: 5px; }

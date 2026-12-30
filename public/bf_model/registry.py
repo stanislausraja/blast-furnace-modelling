@@ -80,11 +80,17 @@ def _overview(inp, ctx):
         payload["t_raft"] = ctx["energy_balance"]["T_raft"]
         f = ctx["mass_balance"]["shaft"]["field"]
         payload["f2"] = {"xi": [round(v, 4) for v in f["xi"]], "z": [round(v, 3) for v in f["z"]],
-                         "t": [[round(v, 1) for v in row] for row in f["t"]]}
+                         "t": [[round(v, 1) for v in row] for row in f["t"]],
+                         "T": [[round(v, 1) for v in row] for row in f["T"]],
+                         "Gz": [[round(v, 4) for v in row] for row in f["Gz"]],
+                         "Gr": [[round(v, 4) for v in row] for row in f["Gr"]]}
         rw = ctx["mass_balance"].get("raceway", {})
         payload["charge"] = {"alpha": [round(v, 4) for v in f["alpha"]], "descent_wall": inp["descent_wall"],
                              "l_race": rw.get("d_r_used", inp["l_race"]), "n_tuyeres": rw.get("n_t", 30),
-                             "n_ratio": rw.get("n_ratio")}
+                             "n_ratio": rw.get("n_ratio"),
+                             "ores": {"Sinter": inp["m_sinter"], "Pellet": inp["m_pellet"], "Lump ore": inp["m_lump"],
+                                      "Limestone": inp["m_limestone"]},
+                             "coke_tph": ctx["mass_balance"]["coke"]["wet"] / 1000}
     if "composition" in ctx:
         from .sections.composition import zone_info
         payload["zone_info"] = zone_info(inp, ctx)
