@@ -102,7 +102,7 @@ function build(container, ov) {
     return a[a.length - 1];
   };
   const tSoft = ov.t_soft, tMelt = ov.t_melt;
-  const bVis = 0.25 * (ch.descent_wall ?? 0.3);
+  const bVis = 0.6 * (ch.descent_wall ?? 0.3);
   const normV = (() => { let s = 0, w = 0; xis.forEach((x) => { s += (1 + bVis * x * x) * x; w += x; }); return s / w; })();
   const PAIR = 1.35;
   const thick = (type, xi) => PAIR * (type === ORE ? alphaAt(xi) : 1 - alphaAt(xi));
@@ -361,7 +361,7 @@ function build(container, ov) {
         let c = p.c;
         if (L.type === ORE && T >= tSoft) { const w = (T - tSoft) / (tMelt - tSoft); c = c.map((v, j) => v * (1 - w) + SOFT[j] * w); }
         const g = hotAt(T), ca = mesh.instanceColor.array, oc = k * 3, wg = (L.type === COKE ? 0.7 : 0.55) * heat;
-        mesh.geometry.attributes.aGlow.array[k] = 0.85 * heat * heat;
+        mesh.geometry.attributes.aGlow.array[k] = 0.32 * heat * heat;
         ca[oc] = (c[0] * (1 - wg) + g[0] * wg) * p.tint; ca[oc + 1] = (c[1] * (1 - wg) + g[1] * wg) * p.tint; ca[oc + 2] = (c[2] * (1 - wg) + g[2] * wg) * p.tint;
       }
     }
@@ -490,7 +490,7 @@ function build(container, ov) {
   // dead man: static coke in the hearth
   {
     const n = 900, dg = geoms.ico.clone();
-    dg.setAttribute("aGlow", new THREE.InstancedBufferAttribute(new Float32Array(n).fill(0.5), 1));
+    dg.setAttribute("aGlow", new THREE.InstancedBufferAttribute(new Float32Array(n).fill(0.3), 1));
     const mesh = new THREE.InstancedMesh(dg, glowing(new THREE.MeshStandardMaterial({ roughness: 0.9 })), n);
     const mtx = new THREE.Matrix4(), col = new THREE.Color();
     for (let i = 0; i < n; i++) {
